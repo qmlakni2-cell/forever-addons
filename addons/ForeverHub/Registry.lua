@@ -1,7 +1,10 @@
 -- Per-addon pages. Options go through each addon's own slash command / saved
 -- variables, so the addons themselves need no changes to appear here.
 -- Option kinds: { "check", label, get, set }  { "button", label, run }  { "macro", label, macrotext }
+--               { "edit", label, get, set }  { "number", label, get, set }
 local function slash(key, msg) return function() SlashCmdList[key](msg or "") end end
+local function wb(k) return function() return WaterBegDB and WaterBegDB[k] end end
+local function wbSet(k) return function(v) if WaterBegDB then WaterBegDB[k] = v end end end
 
 ForeverHubRegistry = {
   { name = "AltBank", open = slash("ALTBANK"), options = {
@@ -59,5 +62,9 @@ ForeverHubRegistry = {
     { "check", "Show the on-screen Water button (off = use the tick above)",
       function() return WaterBegDB and not WaterBegDB.hideButton end,
       function() SlashCmdList.WATERBEG("button") end },
+    { "edit", "Whisper to the mage", wb("msg"), wbSet("msg") },
+    { "edit", "Thank-you (empty = none)", wb("thanks"), wbSet("thanks") },
+    { "number", "Ask when water below", wb("min"), wbSet("min") },
+    { "number", "Re-ask same mage after (min)", wb("cooldown"), wbSet("cooldown") },
   } },
 }

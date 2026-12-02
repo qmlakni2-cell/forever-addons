@@ -115,6 +115,28 @@ local function Check(parent, label, get, set)
   return cb
 end
 
+-- Label + text box. Saves on Enter or when you click away; Escape undoes.
+local function Edit(parent, label, get, set, numeric)
+  local fr = CreateFrame("Frame", nil, parent); fr:SetSize(460, 24)
+  local t = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  t:SetPoint("LEFT", 4, 0); t:SetWidth(180); t:SetJustifyH("LEFT"); t:SetText(label)
+  local e = CreateFrame("EditBox", nil, fr, "InputBoxTemplate")
+  e:SetSize(numeric and 50 or 250, 20); e:SetPoint("LEFT", 196, 0)
+  e:SetAutoFocus(false); e:SetMaxLetters(255); e:SetNumeric(numeric and true or false)
+  local function show() e:SetText(tostring(get() or "")); e:SetCursorPosition(0) end
+  local function commit()
+    local v = e:GetText()
+    if numeric then v = tonumber(v) end
+    if v ~= nil then set(v) end
+    show()
+  end
+  e:SetScript("OnEnterPressed", function() e:ClearFocus() end) -- focus loss commits
+  e:SetScript("OnEditFocusLost", commit)
+  e:SetScript("OnEscapePressed", function() show(); e:ClearFocus() end)
+  fr.Refresh = function() if not e:HasFocus() then show() end end
+  return fr
+end
+
 local function Button(parent, label, run)
   local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
   b:SetText(label); b:SetSize(math.max(110, b:GetFontString():GetStringWidth() + 24), 22)
@@ -193,6 +215,9 @@ local function AddonPage(a)
     if o[1] == "check" then
       local c = Check(p, o[2], o[3], o[4]); c:SetPoint("TOPLEFT", 4, y); y = y - 26
       p.widgets[#p.widgets + 1] = c
+    elseif o[1] == "edit" or o[1] == "number" then
+      local e = Edit(p, o[2], o[3], o[4], o[1] == "number"); e:SetPoint("TOPLEFT", 4, y); y = y - 28
+      p.widgets[#p.widgets + 1] = e
     end
   end
   for _, o in ipairs(a.reg.options or {}) do

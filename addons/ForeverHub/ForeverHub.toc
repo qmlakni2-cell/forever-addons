@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: |cff33ccffForever|r Hub
 ## Notes: One window for all my addons: enable/disable, open, options, and what Sync.bat downloads. /forever
-## Version: 1.2
+## Version: 1.3
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## SavedVariables: ForeverHubDB
 

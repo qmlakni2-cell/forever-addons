@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: WaterBeg
-## Notes: Whispers mages for water when you open trade with less than 20 Conjured Crystal Water.
-## Version: 1.1
+## Notes: Whispers mages for water when you open trade and are low on conjured water (any rank). Settings in ForeverHub.
+## Version: 1.2
 ## SavedVariables: WaterBegDB
 WaterBeg.lua
