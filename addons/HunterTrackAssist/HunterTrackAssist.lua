@@ -15,14 +15,18 @@ local TRACK_FOR_TYPE = {
 }
 local TRUESHOT_IDS = { 19506, 20905, 20906 }
 local MARK_IDS = { 1130, 14323, 14324, 14325 }
+local SERPENT_IDS = { 1978, 13549, 13550, 13551, 13552, 13553, 13554, 13555, 25295 }
+local RAPID_ID, RAPID_ICON = 1222087, 236201 -- Rapid Recuperation (Forever talent)
+local RAPID_DURATION, RAPID_WARN = 15, 2       -- buff lasts 15s; warn at 2s or less
 local ICON_SIZE = 48
 local P = "|cffabd473HTA|r: "
 
-local DEFAULTS = { tracking = true, trueshot = true, mark = true, minimap = true }
+local DEFAULTS = { tracking = true, trueshot = true, mark = true, rapid = true, minimap = true }
 local OPTIONS = { -- order shown in the window and the hub
     { "tracking", "Tracking reminder (wrong tracking for your target)" },
     { "trueshot", "Trueshot Aura reminder" },
     { "mark",     "Hunter's Mark reminder" },
+    { "rapid",    "Rapid Recuperation reminder (in combat, 2s or less left)" },
     { "minimap",  "Minimap button" },
 }
 
@@ -101,11 +105,16 @@ end
 ---------------------------------------------------------------------------
 -- Icons
 ---------------------------------------------------------------------------
-local function makeIcon(name, template, defaultX)
+-- Icons snap to a grid one icon (+gap) wide, so dragged icons line up edge to edge.
+local GRID = ICON_SIZE + 4
+local function snap(v) return math.floor(v / GRID + 0.5) * GRID end
+
+-- col = default grid column (icons start in a row, 3 cells above screen center)
+local function makeIcon(name, template, col)
     local b = CreateFrame("Button", name, UIParent, template)
     b:SetSize(ICON_SIZE, ICON_SIZE)
-    b.defaultX = defaultX
-    b:SetPoint("CENTER", UIParent, "CENTER", defaultX, 150)
+    b.defaultX, b.defaultY = col * GRID, 3 * GRID
+    b:SetPoint("CENTER", UIParent, "CENTER", b.defaultX, b.defaultY)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()
     b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
@@ -122,8 +131,13 @@ local function makeIcon(name, template, defaultX)
     end)
     b:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        local p, _, rp, x, y = self:GetPoint()
-        db[name] = { p, rp, x, y }
+        -- snap the icon's center to the nearest grid cell, measured from screen center
+        local cx, cy = self:GetCenter()
+        local ux, uy = UIParent:GetCenter()
+        local x, y = snap(cx - ux), snap(cy - uy)
+        self:ClearAllPoints()
+        self:SetPoint("CENTER", UIParent, "CENTER", x, y)
+        db[name] = { "CENTER", "CENTER", x, y }
     end)
     b:SetScript("OnEnter", function(self)
         if self:GetAlpha() == 0 then return end
@@ -138,7 +152,7 @@ local function makeIcon(name, template, defaultX)
 end
 
 -- Tracking icon: plain button, so it can show/hide during combat.
-local trackBtn = makeIcon("HunterTrackAssist_Tracking", nil, -55)
+local trackBtn = makeIcon("HunterTrackAssist_Tracking", nil, -1)
 trackBtn:RegisterForClicks("LeftButtonUp")
 trackBtn:SetScript("OnClick", function(self)
     if not self.spellID then return end
@@ -156,12 +170,20 @@ tsBtn.label:SetText("Trueshot")
 -- Hunter's Mark icon: secure button casting on your target.
 -- ponytail: secure frames can't Show/Hide in combat, so while active it stays shown and
 -- fades to invisible when not needed (an invisible click still just casts Mark on your target).
-local markBtn = makeIcon("HunterTrackAssist_Mark", "SecureActionButtonTemplate", 55)
+local markBtn = makeIcon("HunterTrackAssist_Mark", "SecureActionButtonTemplate", 1)
 markBtn:RegisterForClicks("AnyUp", "AnyDown")
 markBtn:SetAttribute("type", "spell")
 markBtn:SetAttribute("unit", "target")
 markBtn.tip = "Your target has no Hunter's Mark"
 markBtn.label:SetText("Mark")
+
+-- Rapid Recuperation icon: casts Serpent Sting on your target (that's what refreshes the buff).
+local rapidBtn = makeIcon("HunterTrackAssist_Rapid", "SecureActionButtonTemplate", 2)
+rapidBtn:RegisterForClicks("AnyUp", "AnyDown")
+rapidBtn:SetAttribute("type", "spell")
+rapidBtn:SetAttribute("unit", "target")
+rapidBtn.tip = "Rapid Recuperation is about to drop: Serpent Sting your target"
+rapidBtn.label:SetText("Rapid Rec.")
 
 ---------------------------------------------------------------------------
 -- Logic
@@ -172,7 +194,8 @@ local function updateTracking()
     if want then idx, info = findTracking(want) end
     if idx and not clean(info.active) then
         trackBtn.spellID = want
-        trackBtn.icon:SetTexture(info.texture)
+        -- spell icon, not the minimap image (that one has padding and looks smaller)
+        trackBtn.icon:SetTexture(spellTexture(want) or info.texture)
         trackBtn.tip = "Wrong tracking for this target: click for " .. (clean(info.name) or "?")
         trackBtn.label:SetText(clean(info.name) or "")
         trackBtn:Show()
@@ -195,14 +218,14 @@ local function eachAura(unit, filter, fn)
             if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
                 return C_UnitAuras.GetAuraDataByIndex(unit, i, filter)
             end
-            local n, _, _, _, _, _, src, _, _, sid = UnitAura(unit, i, filter)
-            return n and { name = n, spellId = sid, sourceUnit = src }
+            local n, _, _, _, _, exp, src, _, _, sid = UnitAura(unit, i, filter)
+            return n and { name = n, spellId = sid, sourceUnit = src, expirationTime = exp }
         end)
         if not ok or (issecretvalue and issecretvalue(a)) then return false, true end
         if not a then return false end
         local n, sid = clean(a.name), clean(a.spellId)
         if n == nil and sid == nil then return false, true end
-        if fn(n, sid, clean(a.sourceUnit)) then return true end
+        if fn(n, sid, clean(a.sourceUnit), clean(a.expirationTime)) then return true end
     end
     return false
 end
@@ -223,11 +246,11 @@ end
 -- Secure (spell-casting) icons can only be shown/hidden out of combat, so while a reminder is
 -- ticked its icon stays "shown" and visibility is done with alpha, which also works mid-fight.
 -- ponytail: an invisible icon is still clickable; a stray click just casts that spell.
-local function setSecure(btn, name, fallbackID, visible)
+local function setSecure(btn, name, fallbackID, visible, texture)
     btn:SetAlpha(visible and 1 or 0)
     if InCombatLockdown() then return end
     btn:SetAttribute("spell", name)
-    btn.icon:SetTexture(spellTexture(name or fallbackID) or 134400)
+    btn.icon:SetTexture(texture or spellTexture(name or fallbackID) or 134400)
     btn:SetShown(name ~= nil or testMode)
 end
 
@@ -253,12 +276,45 @@ local function updateMark()
     setSecure(markBtn, name, MARK_IDS[1], show or testMode)
 end
 
+-- Rapid Recuperation: seconds left on the buff. Read from your buffs when the game allows it;
+-- when it hides them (combat on this client), use our own 15s timer from your last Serpent Sting.
+local SERPENT_SET = idSet(SERPENT_IDS)
+local rapidUntil = 0 -- set when you land Serpent Sting
+local function rapidLeft()
+    local name, left = spellName(RAPID_ID), nil
+    local _, hidden = eachAura("player", "HELPFUL", function(n, sid, _, exp)
+        -- exp 0 = the passive talent itself (never runs out); only the timed buff counts
+        if (sid == RAPID_ID or (name and n == name)) and exp and exp > 0 then
+            left = exp - GetTime()
+            return true
+        end
+    end)
+    if left then return left end
+    if hidden then return math.max(0, rapidUntil - GetTime()) end
+    return 0
+end
+
+local function updateRapid()
+    local serpent = opt("rapid") and knownName({ RAPID_ID }) and knownName(SERPENT_IDS) or nil
+    local show = serpent and try(UnitAffectingCombat, "player") and rapidLeft() <= RAPID_WARN or false
+    setSecure(rapidBtn, serpent, SERPENT_IDS[1], show or testMode, RAPID_ICON)
+end
+
+local function onSpellCast(spellID)
+    spellID = clean(spellID)
+    if spellID and SERPENT_SET[spellID] then
+        rapidUntil = GetTime() + RAPID_DURATION
+        updateRapid()
+    end
+end
+
 local minimapBtn
 local function updateAll()
     if not db then return end
     updateTracking()
     updateTrueshot()
     updateMark()
+    updateRapid()
     if minimapBtn then minimapBtn:SetShown(opt("minimap")) end
 end
 
@@ -268,13 +324,13 @@ local function restore(btn)
     if pos then
         btn:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
     else
-        btn:SetPoint("CENTER", UIParent, "CENTER", btn.defaultX, 150)
+        btn:SetPoint("CENTER", UIParent, "CENTER", btn.defaultX, btn.defaultY)
     end
 end
 
 local function resetPositions()
     if InCombatLockdown() then return print(P .. "not in combat.") end
-    for _, b in ipairs({ trackBtn, tsBtn, markBtn }) do
+    for _, b in ipairs({ trackBtn, tsBtn, markBtn, rapidBtn }) do
         db[b:GetName()] = nil
         restore(b)
     end
@@ -385,27 +441,39 @@ f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 f:RegisterEvent("PLAYER_TARGET_CHANGED")
 f:RegisterEvent("MINIMAP_UPDATE_TRACKING")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
+f:RegisterEvent("PLAYER_REGEN_DISABLED")
 f:RegisterEvent("SPELLS_CHANGED")
 f:RegisterEvent("PLAYER_DEAD")
 f:RegisterEvent("PLAYER_ALIVE")
 f:RegisterEvent("PLAYER_UNGHOST")
 f:RegisterUnitEvent("UNIT_AURA", "player", "target")
-f:SetScript("OnEvent", function(_, event, arg1)
+f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
     if event == "ADDON_LOADED" then
         if arg1 ~= "HunterTrackAssist" then return end
         HunterTrackAssistDB = HunterTrackAssistDB or {}
         db = HunterTrackAssistDB
-        restore(trackBtn); restore(tsBtn); restore(markBtn)
+        restore(trackBtn); restore(tsBtn); restore(markBtn); restore(rapidBtn)
         minimapBtn = createMinimapButton()
         updateAll()
         return
     end
     if not db then return end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then return onSpellCast(arg3) end
     if event == "UNIT_AURA" then
         if arg1 == "player" then updateTrueshot() else updateMark() end
         return
     end
     updateAll()
+end)
+
+-- The 2-second warning has no game event, so re-check Rapid Recuperation a few times a second.
+local tick = 0
+f:SetScript("OnUpdate", function(_, elapsed)
+    tick = tick + elapsed
+    if tick < 0.2 or not db or not opt("rapid") then return end
+    tick = 0
+    updateRapid()
 end)
 
 -- For ForeverHub's page.
@@ -430,6 +498,8 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
             tostring(try(UnitCreatureType, "target")), tostring(want and spellName(want))))
         print(P .. ("Hunter's Mark known as: %s | Trueshot known as: %s"):format(
             tostring(knownName(MARK_IDS)), tostring(knownName(TRUESHOT_IDS))))
+        print(P .. ("Rapid Recuperation talent: %s | Serpent Sting: %s | seconds left: %.1f"):format(
+            tostring(knownName({ RAPID_ID })), tostring(knownName(SERPENT_IDS)), rapidLeft()))
         print(P .. ("reminders: tracking=%s trueshot=%s mark=%s | %d tracking types:"):format(
             tostring(opt("tracking")), tostring(opt("trueshot")), tostring(opt("mark")), C_Minimap.GetNumTrackingTypes()))
         for i = 1, C_Minimap.GetNumTrackingTypes() do

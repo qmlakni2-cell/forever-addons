@@ -39,7 +39,8 @@ ForeverHubRegistry = {
     openLabel = "Open Hunter options", options = (function()
       local o = {}
       for _, def in ipairs({ { "tracking", "Tracking reminder" }, { "trueshot", "Trueshot Aura reminder" },
-        { "mark", "Hunter's Mark reminder" }, { "minimap", "Minimap button" } }) do
+        { "mark", "Hunter's Mark reminder" }, { "rapid", "Rapid Recuperation reminder (combat, 2s or less)" },
+        { "minimap", "Minimap button" } }) do
         o[#o + 1] = { "check", def[2],
           function() return HunterTrackAssist and HunterTrackAssist.Get(def[1]) end,
           function(v) if HunterTrackAssist then HunterTrackAssist.Set(def[1], v) end end }
