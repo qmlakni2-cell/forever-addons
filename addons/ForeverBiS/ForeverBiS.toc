@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Forever BiS
 ## Notes: Build gear sets from AtlasLoot items, see total stats, compare sets, search items by name, slot and stats. /bis
-## Version: 1.0
+## Version: 1.1
 ## OptionalDeps: AtlasLootClassic, AtlasLootContinued
 ## SavedVariables: ForeverBiSDB
 

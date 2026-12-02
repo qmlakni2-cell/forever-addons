@@ -74,6 +74,26 @@ ns.WEIGHTS = {
 ns.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 
 function ns.StatName(key) return _G[key] or key end
+
+-- short labels for the one-line stat summary under each search result
+local SHORT = {
+    ITEM_MOD_STRENGTH_SHORT = "Str", ITEM_MOD_AGILITY_SHORT = "Agi", ITEM_MOD_STAMINA_SHORT = "Sta",
+    ITEM_MOD_INTELLECT_SHORT = "Int", ITEM_MOD_SPIRIT_SHORT = "Spi", ITEM_MOD_ATTACK_POWER_SHORT = "AP",
+    ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "RAP", ITEM_MOD_SPELL_POWER_SHORT = "SP",
+    ITEM_MOD_SPELL_HEALING_DONE_SHORT = "Heal", ITEM_MOD_CRIT_RATING_SHORT = "Crit",
+    ITEM_MOD_HIT_RATING_SHORT = "Hit", ITEM_MOD_SPELL_CRIT_RATING_SHORT = "SpCrit",
+    ITEM_MOD_SPELL_HIT_RATING_SHORT = "SpHit", ITEM_MOD_MANA_REGENERATION_SHORT = "MP5",
+    ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Def", ITEM_MOD_DODGE_RATING_SHORT = "Dodge",
+    ITEM_MOD_PARRY_RATING_SHORT = "Parry", ITEM_MOD_BLOCK_RATING_SHORT = "Block", RESISTANCE0_NAME = "Armor",
+}
+-- "20 Agi, 10 Sta" in the display order of ns.STATS
+function ns.StatLine(st)
+    local parts = {}
+    for _, k in ipairs(ns.STATS) do
+        if st[k] and st[k] ~= 0 then parts[#parts + 1] = st[k] .. " " .. (SHORT[k] or ns.StatName(k)) end
+    end
+    return table.concat(parts, ", ")
+end
 function ns.ClassName(c) return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or c end
 
 ---------------------------------------------------------------------------
@@ -137,12 +157,32 @@ function ns.Stats(id)
     return t
 end
 
+-- Your stat weights for a class (saved); starts as a copy of the defaults above.
+function ns.Weights(class)
+    local db = ns.DB()
+    db.weights = db.weights or {}
+    if not db.weights[class] then
+        db.weights[class] = {}
+        for k, v in pairs(ns.WEIGHTS[class] or {}) do db.weights[class][k] = v end
+    end
+    return db.weights[class]
+end
+
+function ns.ResetWeights(class)
+    ns.DB().weights[class] = nil
+    return ns.Weights(class)
+end
+
+function ns.ScoreStats(st, class)
+    local w, sum = ns.Weights(class), 0
+    for k, v in pairs(st) do sum = sum + v * (w[k] or 0) end
+    return sum
+end
+
 function ns.Score(id, class)
     local st = ns.Stats(id)
     if not st then return nil end
-    local w, sum = ns.WEIGHTS[class] or {}, 0
-    for k, v in pairs(st) do sum = sum + v * (w[k] or 0) end
-    return sum
+    return ns.ScoreStats(st, class)
 end
 
 -- Instant info that works without the cache: equip location, item class/subclass.
@@ -172,13 +212,20 @@ local function toID(v)
     if type(v) == "string" then return tonumber(v:match("^(%d+)$")) end
 end
 
-function ns.AddIndexed(id, src, cat)
+ns.instances = {} -- array of { name, cat } for the Source dropdown
+local instSeen = {}
+
+function ns.AddIndexed(id, src, cat, inst)
     if ns.items[id] then return end
     local equipLoc, classID, subID = ns.Instant(id)
     if not (equipLoc and ns.SLOT_FOR[equipLoc]) then return end -- not gear
-    local e = { id = id, equipLoc = equipLoc, classID = classID, subID = subID, src = src, cat = cat }
+    local e = { id = id, equipLoc = equipLoc, classID = classID, subID = subID, src = src, cat = cat, inst = inst }
     ns.items[id] = e
     ns.list[#ns.list + 1] = e
+    if inst and not instSeen[inst] then
+        instSeen[inst] = true
+        ns.instances[#ns.instances + 1] = { name = inst, cat = cat }
+    end
 end
 
 -- Reads every loot table AtlasLoot has into ns.items. Returns false if AtlasLoot isn't installed.
@@ -206,7 +253,7 @@ function ns.BuildIndex()
                                 if type(dk) == "number" and type(list) == "table" then
                                     for _, entry in ipairs(list) do
                                         local id = type(entry) == "table" and toID(entry[2])
-                                        if id then ns.AddIndexed(id, src, cat) end
+                                        if id then ns.AddIndexed(id, src, cat, where) end
                                     end
                                 end
                             end
@@ -244,7 +291,8 @@ end
 function ns.Search(f)
     local out, text = {}, f.text and f.text ~= "" and f.text:lower() or nil
     for _, e in ipairs(ns.list) do
-        if (not f.cat or e.cat == f.cat) and (not f.usable or ns.Usable(e, f.class)) then
+        if (not f.cat or e.cat == f.cat) and (not f.inst or e.inst == f.inst)
+            and (not f.usable or ns.Usable(e, f.class)) then
             local okSlot = not f.slot
             if f.slot then
                 for _, s in ipairs(ns.SLOT_FOR[e.equipLoc]) do if s == f.slot then okSlot = true end end
@@ -314,13 +362,18 @@ function ns.DeleteSet(class)
     ns.Sets(class) -- recreates an empty "BiS" set if that was the last one
 end
 
--- Puts an item in the right slot of a set; returns the slot used or nil if it isn't gear.
-function ns.AddToSet(set, id)
+-- Puts an item in a set; returns the slot used or nil if it isn't gear.
+-- wantSlot (optional): the slot you clicked; used if the item fits there.
+function ns.AddToSet(set, id, wantSlot)
     local equipLoc = ns.Instant(id)
     local slots = equipLoc and ns.SLOT_FOR[equipLoc]
     if not slots then return nil end
-    local slot = slots[1]
-    for _, s in ipairs(slots) do if not set.items[s] then slot = s break end end
+    local slot
+    for _, s in ipairs(slots) do if s == wantSlot then slot = s end end
+    if not slot then
+        slot = slots[1]
+        for _, s in ipairs(slots) do if not set.items[s] then slot = s break end end
+    end
     set.items[slot] = id
     if equipLoc == "INVTYPE_2HWEAPON" then
         set.items.OFFHAND = nil -- two-hander uses both hands
