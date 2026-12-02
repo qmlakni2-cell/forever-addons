@@ -186,15 +186,49 @@ local function updateTracking()
     end
 end
 
+-- Walks every buff on a unit; calls fn(name, spellId, source) until it returns true.
+-- Returns hidden=true if the game hid the aura data (secret values).
+local function eachBuff(unit, fn)
+    for i = 1, 40 do
+        local ok, a = pcall(function()
+            if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+                return C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL")
+            end
+            local n, _, _, _, _, _, src, _, _, sid = UnitAura(unit, i, "HELPFUL")
+            return n and { name = n, spellId = sid, sourceUnit = src }
+        end)
+        if not ok or (issecretvalue and issecretvalue(a)) then return false, true end
+        if not a then return false end
+        local n, sid = clean(a.name), clean(a.spellId)
+        if n == nil and sid == nil then return false, true end
+        if fn(n, sid, clean(a.sourceUnit)) then return true end
+    end
+    return false
+end
+
+local TRUESHOT_SET = {}
+for _, id in ipairs(TRUESHOT_IDS) do TRUESHOT_SET[id] = true end
+
+-- Any hunter's Trueshot Aura on you counts: matched by spell ID (any rank) or by name.
+local function hasTrueshot(name)
+    return eachBuff("player", function(n, sid) return (sid and TRUESHOT_SET[sid]) or (n and n == name) end)
+end
+
 local function updateTrueshot()
-    if InCombatLockdown() then return end -- secure frame; also aura data may be secret in combat
     local name = opt("trueshot") and knownName(TRUESHOT_IDS)
     local show = false
     if name then
+        local has, hidden = hasTrueshot(name)
+        if hidden then return end -- can't tell right now; keep what's showing
+        show = testMode or (active() and not has and not UnitIsDeadOrGhost("player"))
+    end
+    -- Secure button: Show/Hide only out of combat; in combat just fade it.
+    -- ponytail: if it wasn't shown before combat it can't appear mid-fight (game restriction).
+    tsBtn:SetAlpha(show and 1 or 0)
+    if InCombatLockdown() then return end
+    if name then
         tsBtn:SetAttribute("spell", name)
         tsBtn.icon:SetTexture(spellTexture(name))
-        local aura = clean(findAura("player", name, "HELPFUL"))
-        show = testMode or (active() and not aura and not UnitIsDeadOrGhost("player"))
     end
     tsBtn:SetShown(show)
 end
@@ -388,5 +422,13 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
     if msg == "reset" then resetPositions()
     elseif msg == "test" then setTest(not testMode)
     elseif msg == "all" then db.everywhere = not opt("everywhere"); updateAll()
+    elseif msg == "auras" then -- diagnostic: what the addon sees on you
+        print(P .. "your buffs:")
+        local _, hidden = eachBuff("player", function(n, sid, src)
+            print(("  %s (id %s, from %s)%s"):format(tostring(n), tostring(sid), tostring(src),
+                (sid and TRUESHOT_SET[sid]) and " <- Trueshot" or ""))
+        end)
+        if hidden then print(P .. "the game is hiding aura data right now.") end
+        print(P .. "Trueshot found: " .. tostring((hasTrueshot(knownName(TRUESHOT_IDS) or "Trueshot Aura"))))
     else toggleWindow() end
 end
