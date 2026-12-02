@@ -25,12 +25,21 @@ ForeverHubRegistry = {
     { "button", "Print settings", slash("FOREVERENCHANTER", "list") },
   } },
 
-  { name = "HunterTrackAssist", open = slash("HUNTERTRACKASSIST", "test"), openLabel = "Test mode", options = {
-    { "check", "Active everywhere (not just raid bosses)",
-      function() return HunterTrackAssistDB and HunterTrackAssistDB.everywhere end,
-      function() SlashCmdList.HUNTERTRACKASSIST("all") end },
-    { "button", "Reset icon positions", slash("HUNTERTRACKASSIST", "reset") },
-  } },
+  -- HunterTrackAssist only loads for hunters; its own window lists the same toggles.
+  { name = "HunterTrackAssist", open = function() if HunterTrackAssist then HunterTrackAssist.Toggle() end end,
+    openLabel = "Open Hunter options", options = (function()
+      local o = {}
+      for _, def in ipairs({ { "tracking", "Tracking reminder" }, { "trueshot", "Trueshot Aura reminder" },
+        { "mark", "Hunter's Mark reminder" }, { "everywhere", "Active everywhere (not just raid bosses)" },
+        { "minimap", "Minimap button" } }) do
+        o[#o + 1] = { "check", def[2],
+          function() return HunterTrackAssist and HunterTrackAssist.Get(def[1]) end,
+          function(v) if HunterTrackAssist then HunterTrackAssist.Set(def[1], v) end end }
+      end
+      o[#o + 1] = { "button", "Test mode", function() if HunterTrackAssist then HunterTrackAssist.Test() end end }
+      o[#o + 1] = { "button", "Reset icon positions", function() if HunterTrackAssist then HunterTrackAssist.Reset() end end }
+      return o
+    end)() },
 
   { name = "LFGFilter", open = slash("LFGFILTER"), options = {
     { "button", "Toggle debug", slash("LFGFILTER", "debug") },

@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Hunter Track Assist
-## Notes: Raid boss tracking reminder (clickable) and Trueshot Aura reminder for Hunters.
+## Notes: Clickable reminders for Hunters: tracking, Trueshot Aura, Hunter's Mark. Each can be toggled. /hta or minimap button.
 ## Author: You
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: HunterTrackAssistDB
 
 HunterTrackAssist.lua

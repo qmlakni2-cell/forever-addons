@@ -1,6 +1,8 @@
 -- Hunter Track Assist (WoW: Forever, interface 16001)
--- 1) In a raid, targeting a boss whose creature type you aren't tracking -> clickable icon that switches tracking.
--- 2) If you know Trueshot Aura and it's not up while in a raid -> clickable icon that casts it.
+-- Clickable reminders, each toggled on/off in the options window (/hta or the minimap button):
+-- 1) Targeting a boss whose creature type you aren't tracking -> icon that switches tracking.
+-- 2) You know Trueshot Aura and it's not up -> icon that casts it.
+-- 3) Your target has no Hunter's Mark -> icon that casts it on the target.
 
 if select(2, UnitClass("player")) ~= "HUNTER" then return end
 
@@ -10,9 +12,26 @@ local TRACK_FOR_TYPE = {
     Demon = 19878, Giant = 19882, Dragonkin = 19879,
 }
 local TRUESHOT_IDS = { 19506, 20905, 20906 }
+local MARK_IDS = { 1130, 14323, 14324, 14325 }
 local ICON_SIZE = 48
+local P = "|cffabd473HTA|r: "
 
+local DEFAULTS = { tracking = true, trueshot = true, mark = true, everywhere = false, minimap = true }
+local OPTIONS = { -- order shown in the window and the hub
+    { "tracking",   "Tracking reminder (wrong tracking for your target)" },
+    { "trueshot",   "Trueshot Aura reminder" },
+    { "mark",       "Hunter's Mark reminder" },
+    { "everywhere", "Active everywhere (any hostile mob, not just raid bosses)" },
+    { "minimap",    "Minimap button" },
+}
+
+local db
 local testMode = false
+local function opt(k)
+    local v = db and db[k]
+    if v == nil then return DEFAULTS[k] end
+    return v
+end
 
 -- Secret values (Forever/Midnight addon restrictions) can't be compared; treat them as unknown.
 local function clean(v)
@@ -23,6 +42,27 @@ end
 local function spellName(id)
     if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
     return (GetSpellInfo(id))
+end
+local function spellTexture(name)
+    if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(name) end
+    return GetSpellTexture(name)
+end
+local function knownName(ids)
+    for _, id in ipairs(ids) do
+        if IsPlayerSpell(id) then return spellName(id) end
+    end
+end
+
+-- Returns aura (or nil), plus true when the game hides the answer from addons.
+local function findAura(unit, name, filter)
+    local ok, a
+    if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
+        ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, filter)
+    else
+        ok, a = pcall(AuraUtil.FindAuraByName, name, unit, filter)
+    end
+    if not ok or (issecretvalue and issecretvalue(a)) then return nil, true end
+    return a
 end
 
 local function trackingInfo(i)
@@ -45,9 +85,15 @@ local function inRaid()
     local _, kind = IsInInstance()
     return kind == "raid"
 end
+local function active() return opt("everywhere") or inRaid() end
 
-local function everywhere() return HunterTrackAssistDB and HunterTrackAssistDB.everywhere end
-local function active() return everywhere() or inRaid() end
+-- Raid boss, or (everywhere mode) any attackable non-player target.
+local function relevantTarget()
+    if not active() or not UnitExists("target") or clean(UnitIsDead("target")) then return false end
+    local isBoss = clean(UnitLevel("target")) == -1 or clean(UnitClassification("target")) == "worldboss"
+    local anyMob = opt("everywhere") and not UnitIsPlayer("target") and clean(UnitCanAttack("player", "target"))
+    return isBoss or anyMob
+end
 
 ---------------------------------------------------------------------------
 -- Icons
@@ -55,6 +101,7 @@ local function active() return everywhere() or inRaid() end
 local function makeIcon(name, template, defaultX)
     local b = CreateFrame("Button", name, UIParent, template)
     b:SetSize(ICON_SIZE, ICON_SIZE)
+    b.defaultX = defaultX
     b:SetPoint("CENTER", UIParent, "CENTER", defaultX, 150)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()
@@ -73,9 +120,10 @@ local function makeIcon(name, template, defaultX)
     b:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         local p, _, rp, x, y = self:GetPoint()
-        HunterTrackAssistDB[name] = { p, rp, x, y }
+        db[name] = { p, rp, x, y }
     end)
     b:SetScript("OnEnter", function(self)
+        if self:GetAlpha() == 0 then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.tip or name)
         GameTooltip:AddLine("Click to fix. Shift+drag to move.", 1, 1, 1)
@@ -87,7 +135,7 @@ local function makeIcon(name, template, defaultX)
 end
 
 -- Tracking icon: plain button, so it can show/hide during combat.
-local trackBtn = makeIcon("HunterTrackAssist_Tracking", nil, -30)
+local trackBtn = makeIcon("HunterTrackAssist_Tracking", nil, -55)
 trackBtn:RegisterForClicks("LeftButtonUp")
 trackBtn:SetScript("OnClick", function(self)
     if not self.spellID then return end
@@ -96,36 +144,41 @@ trackBtn:SetScript("OnClick", function(self)
 end)
 
 -- Trueshot icon: secure button so a click casts the spell. Only shown/hidden out of combat.
-local tsBtn = makeIcon("HunterTrackAssist_Trueshot", "SecureActionButtonTemplate", 30)
+local tsBtn = makeIcon("HunterTrackAssist_Trueshot", "SecureActionButtonTemplate", 0)
 tsBtn:RegisterForClicks("AnyUp", "AnyDown")
 tsBtn:SetAttribute("type", "spell")
 tsBtn.tip = "Trueshot Aura is missing"
 tsBtn.label:SetText("Trueshot")
+
+-- Hunter's Mark icon: secure button casting on your target.
+-- ponytail: secure frames can't Show/Hide in combat, so while active it stays shown and
+-- fades to invisible when not needed (an invisible click still just casts Mark on your target).
+local markBtn = makeIcon("HunterTrackAssist_Mark", "SecureActionButtonTemplate", 55)
+markBtn:RegisterForClicks("AnyUp", "AnyDown")
+markBtn:SetAttribute("type", "spell")
+markBtn:SetAttribute("unit", "target")
+markBtn.tip = "Your target has no Hunter's Mark"
+markBtn.label:SetText("Mark")
 
 ---------------------------------------------------------------------------
 -- Logic
 ---------------------------------------------------------------------------
 local function updateTracking()
     local want
-    if active() and UnitExists("target") and not clean(UnitIsDead("target")) then
-        local level = clean(UnitLevel("target"))
-        local class = clean(UnitClassification("target"))
-        local isBoss = level == -1 or class == "worldboss"
-        -- Everywhere mode: any attackable non-player target counts, not just bosses.
-        local anyMob = everywhere() and not UnitIsPlayer("target") and clean(UnitCanAttack("player", "target"))
-        if isBoss or anyMob then
+    if opt("tracking") then
+        if relevantTarget() then
             local ctype = clean(UnitCreatureType("target"))
             want = ctype and TRACK_FOR_TYPE[ctype]
         end
+        if testMode and not want then want = TRACK_FOR_TYPE.Giant end
     end
-    if testMode and not want then want = TRACK_FOR_TYPE.Giant end
 
     local idx, info
     if want then idx, info = findTracking(want) end
     if idx and (testMode or not clean(info.active)) then
         trackBtn.spellID = want
         trackBtn.icon:SetTexture(info.texture)
-        trackBtn.tip = "Wrong tracking for this boss: click for " .. (info.name or "?")
+        trackBtn.tip = "Wrong tracking for this target: click for " .. (info.name or "?")
         trackBtn.label:SetText(info.name or "")
         trackBtn:Show()
     else
@@ -133,38 +186,162 @@ local function updateTracking()
     end
 end
 
-local function trueshotName()
-    for _, id in ipairs(TRUESHOT_IDS) do
-        if IsPlayerSpell(id) then return spellName(id) end
-    end
-end
-
 local function updateTrueshot()
     if InCombatLockdown() then return end -- secure frame; also aura data may be secret in combat
-    local name = trueshotName()
+    local name = opt("trueshot") and knownName(TRUESHOT_IDS)
     local show = false
     if name then
         tsBtn:SetAttribute("spell", name)
-        tsBtn.icon:SetTexture(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(name) or GetSpellTexture(name))
-        local aura
-        if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
-            aura = clean(C_UnitAuras.GetAuraDataBySpellName("player", name, "HELPFUL"))
-        else
-            aura = AuraUtil.FindAuraByName(name, "player", "HELPFUL")
-        end
+        tsBtn.icon:SetTexture(spellTexture(name))
+        local aura = clean(findAura("player", name, "HELPFUL"))
         show = testMode or (active() and not aura and not UnitIsDeadOrGhost("player"))
     end
     tsBtn:SetShown(show)
 end
 
+local function updateMark()
+    local name = opt("mark") and knownName(MARK_IDS)
+    local want = false
+    if name and relevantTarget() then
+        local aura, hidden = findAura("target", name, "HARMFUL")
+        if hidden then return end -- can't tell right now; keep what's showing
+        want = not aura
+    end
+    want = want or (name and testMode) or false
+    markBtn:SetAlpha(want and 1 or 0)
+    if InCombatLockdown() then return end
+    if name then
+        markBtn:SetAttribute("spell", name)
+        markBtn.icon:SetTexture(spellTexture(name))
+    end
+    markBtn:SetShown(name and (want or active()) or false)
+end
+
+local minimapBtn
+local function updateAll()
+    if not db then return end
+    updateTracking()
+    updateTrueshot()
+    updateMark()
+    if minimapBtn then minimapBtn:SetShown(opt("minimap")) end
+end
+
 local function restore(btn)
-    local pos = HunterTrackAssistDB[btn:GetName()]
+    local pos = db[btn:GetName()]
+    btn:ClearAllPoints()
     if pos then
-        btn:ClearAllPoints()
         btn:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+        btn:SetPoint("CENTER", UIParent, "CENTER", btn.defaultX, 150)
     end
 end
 
+local function resetPositions()
+    if InCombatLockdown() then return print(P .. "not in combat.") end
+    for _, b in ipairs({ trackBtn, tsBtn, markBtn }) do
+        db[b:GetName()] = nil
+        restore(b)
+    end
+    print(P .. "positions reset.")
+end
+
+local function setTest(on)
+    testMode = on
+    print(P .. "test mode " .. (testMode and "ON (shift+drag icons to move)" or "OFF"))
+    updateAll()
+end
+
+---------------------------------------------------------------------------
+-- Options window
+---------------------------------------------------------------------------
+local win = CreateFrame("Frame", "HunterTrackAssistOptions", UIParent, "BasicFrameTemplateWithInset")
+win:SetSize(400, 64 + (#OPTIONS + 1) * 26 + 40)
+win:SetPoint("CENTER")
+win:SetFrameStrata("HIGH")
+win:SetMovable(true); win:EnableMouse(true); win:SetClampedToScreen(true)
+win:RegisterForDrag("LeftButton")
+win:SetScript("OnDragStart", win.StartMoving)
+win:SetScript("OnDragStop", win.StopMovingOrSizing)
+win:Hide()
+tinsert(UISpecialFrames, "HunterTrackAssistOptions")
+win.TitleText:SetText("Hunter Track Assist")
+
+local checks = {}
+local function addCheck(i, label, get, set)
+    local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
+    cb:SetSize(24, 24)
+    cb:SetPoint("TOPLEFT", 14, -32 - (i - 1) * 26)
+    local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    t:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    t:SetText(label)
+    cb.get = get
+    cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+    checks[#checks + 1] = cb
+end
+for i, o in ipairs(OPTIONS) do
+    addCheck(i, o[2], function() return opt(o[1]) end, function(v) db[o[1]] = v; updateAll() end)
+end
+addCheck(#OPTIONS + 1, "Test mode (show all icons now, until reload)", function() return testMode end, setTest)
+
+local resetBtn = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+resetBtn:SetSize(150, 22)
+resetBtn:SetPoint("BOTTOMLEFT", 14, 12)
+resetBtn:SetText("Reset icon positions")
+resetBtn:SetScript("OnClick", resetPositions)
+
+local hint = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+hint:SetPoint("LEFT", resetBtn, "RIGHT", 10, 0)
+hint:SetText("Shift+drag icons to move them.")
+
+win:SetScript("OnShow", function()
+    for _, cb in ipairs(checks) do cb:SetChecked(cb.get() and true or false) end
+end)
+
+local function toggleWindow() win:SetShown(not win:IsShown()) end
+
+---------------------------------------------------------------------------
+-- Minimap button (drag to move around the minimap)
+---------------------------------------------------------------------------
+local function createMinimapButton()
+    local b = CreateFrame("Button", "HunterTrackAssistMinimapButton", Minimap)
+    b:SetSize(31, 31); b:SetFrameStrata("MEDIUM"); b:SetFrameLevel(8)
+    b:RegisterForClicks("AnyUp"); b:RegisterForDrag("LeftButton")
+    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetSize(20, 20); bg:SetPoint("TOPLEFT", 7, -5); bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    local icon = b:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(20, 20); icon:SetPoint("TOPLEFT", 6, -5); icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexture("Interface\\Icons\\Ability_Hunter_SniperShot")
+    local border = b:CreateTexture(nil, "OVERLAY")
+    border:SetSize(53, 53); border:SetPoint("TOPLEFT"); border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    local function place()
+        local a, r = math.rad(db.minimapAngle or 160), Minimap:GetWidth() / 2 + 5
+        b:ClearAllPoints(); b:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+    end
+    b:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local s = Minimap:GetEffectiveScale()
+            db.minimapAngle = math.deg(math.atan2(cy / s - my, cx / s - mx)); place()
+        end)
+    end)
+    b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    b:SetScript("OnClick", toggleWindow)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Hunter Track Assist")
+        GameTooltip:AddLine("|cff888888Click for options, drag to move|r")
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    place()
+    return b
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
 local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -176,37 +353,40 @@ f:RegisterEvent("SPELLS_CHANGED")
 f:RegisterEvent("PLAYER_DEAD")
 f:RegisterEvent("PLAYER_ALIVE")
 f:RegisterEvent("PLAYER_UNGHOST")
-f:RegisterUnitEvent("UNIT_AURA", "player")
+f:RegisterUnitEvent("UNIT_AURA", "player", "target")
 f:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 ~= "HunterTrackAssist" then return end
         HunterTrackAssistDB = HunterTrackAssistDB or {}
-        restore(trackBtn)
-        restore(tsBtn)
+        db = HunterTrackAssistDB
+        restore(trackBtn); restore(tsBtn); restore(markBtn)
+        minimapBtn = createMinimapButton()
+        updateAll()
         return
     end
-    if event ~= "UNIT_AURA" then updateTracking() end
-    updateTrueshot()
+    if not db then return end
+    if event == "UNIT_AURA" then
+        if arg1 == "player" then updateTrueshot() else updateMark() end
+        return
+    end
+    updateAll()
 end)
+
+-- For ForeverHub's page.
+HunterTrackAssist = {
+    Toggle = toggleWindow,
+    OPTIONS = OPTIONS,
+    Get = opt,
+    Set = function(k, v) db[k] = v; updateAll() end,
+    Test = function() setTest(not testMode) end,
+    Reset = resetPositions,
+}
 
 SLASH_HUNTERTRACKASSIST1 = "/hta"
 SlashCmdList.HUNTERTRACKASSIST = function(msg)
     msg = (msg or ""):lower()
-    if msg == "reset" then
-        if InCombatLockdown() then return print("|cffabd473HTA|r: not in combat.") end
-        HunterTrackAssistDB = { everywhere = HunterTrackAssistDB.everywhere }
-        for _, b in ipairs({ trackBtn, tsBtn }) do b:ClearAllPoints() end
-        trackBtn:SetPoint("CENTER", UIParent, "CENTER", -30, 150)
-        tsBtn:SetPoint("CENTER", UIParent, "CENTER", 30, 150)
-        print("|cffabd473HTA|r: positions reset.")
-    elseif msg == "all" then
-        HunterTrackAssistDB.everywhere = not HunterTrackAssistDB.everywhere
-        print("|cffabd473HTA|r: " .. (HunterTrackAssistDB.everywhere
-            and "active EVERYWHERE (any hostile mob)" or "active in RAIDS only (bosses)"))
-    elseif msg == "test" or msg == "" then
-        testMode = not testMode
-        print("|cffabd473HTA|r: test mode " .. (testMode and "ON (shift+drag icons to move)" or "OFF"))
-    end
-    updateTracking()
-    updateTrueshot()
+    if msg == "reset" then resetPositions()
+    elseif msg == "test" then setTest(not testMode)
+    elseif msg == "all" then db.everywhere = not opt("everywhere"); updateAll()
+    else toggleWindow() end
 end
