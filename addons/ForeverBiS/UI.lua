@@ -418,7 +418,7 @@ list:SetScript("OnMouseWheel", function(_, delta)
     showRows()
 end)
 
-local lastStatus = ""
+local lastStatus, showStatus = ""
 runSearch = function(keepOffset)
     if not ns.BuildIndex() then
         status:SetText("|cffff6060AtlasLoot isn't installed or enabled - search needs it.|r")
@@ -429,12 +429,16 @@ runSearch = function(keepOffset)
         class = class, usable = filter.usable, sort = filter.sort,
     })
     offset = keepOffset and math.max(0, math.min(offset, #results - ROWS)) or 0
+    showStatus()
+    showRows()
+end
+showStatus = function()
     local loaded = ns.LoadedCount()
     local shown = #results == 0 and "no items" or ("%d-%d of %d"):format(offset + 1, math.min(offset + ROWS, #results), #results)
     lastStatus = shown .. " (scroll the list)" ..
         (loaded < #ns.list and ("  |cffffcc00loading items %d/%d|r"):format(loaded, #ns.list) or "")
     status:SetText(lastStatus)
-    showRows()
+    return loaded >= #ns.list
 end
 searchBox:SetScript("OnTextChanged", function(_, user) if user then runSearch() end end)
 searchBox:SetScript("OnEnterPressed", searchBox.ClearFocus)
@@ -506,13 +510,20 @@ end
 ---------------------------------------------------------------------------
 -- loading items in the background while the window is open
 ---------------------------------------------------------------------------
-local elapsedSince, warmDone, dirty = 0, false, false
+-- Items arrive in bursts while loading. Re-sorting on every burst made the rows
+-- swap places constantly, so a full page is left alone (only the counter ticks)
+-- and gets re-sorted once when loading finishes.
+local elapsedSince, warmDone, dirty, resorted = 0, false, false, false
 f:SetScript("OnUpdate", function(_, elapsed)
     elapsedSince = elapsedSince + elapsed
     if elapsedSince < 0.5 then return end
     elapsedSince = 0
     if ns.indexed and not warmDone then warmDone = ns.WarmStep(200) end
-    if dirty then dirty = false; Refresh(); runSearch(true) end
+    if not dirty then return end
+    dirty = false; Refresh()
+    if #results < ROWS then runSearch(true); return end   -- page still filling up
+    local done = showStatus()
+    if done and not resorted then resorted = true; runSearch(true) else showRows() end
 end)
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
