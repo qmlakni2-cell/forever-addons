@@ -13,7 +13,7 @@ local TRACK_FOR_TYPE = {
     Beast = 1494, Humanoid = 19883, Undead = 19884, Elemental = 19880,
     Demon = 19878, Giant = 19882, Dragonkin = 19879,
 }
-local TRUESHOT_IDS = { 19506, 20905, 20906 }
+local TRUESHOT_IDS = { 20906, 20905, 19506 } -- 20906 = the aura on you when any hunter casts it
 local MARK_IDS = { 1130, 14323, 14324, 14325 }
 local SERPENT_IDS = { 1978, 13549, 13550, 13551, 13552, 13553, 13554, 13555, 25295 }
 local RAPID_ID, RAPID_ICON = 1222087, 236201 -- Rapid Recuperation (Forever talent)
@@ -246,15 +246,31 @@ end
 
 -- true / false, plus hidden=true when no check could see and something was hidden.
 local function auraPresent(unit, filter, ids, idset, name)
-    if unit == "player" and C_UnitAuras then
-        for _, id in ipairs(ids) do
-            if present(C_UnitAuras.GetPlayerAuraBySpellID, id) then return true end
+    -- 1) "Is spell ID X on this unit?" - every way the game might offer it (clients differ)
+    for _, id in ipairs(ids) do
+        if unit == "player" then
+            if present(C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID, id) then return true end
+            if present(GetPlayerAuraBySpellID, id) then return true end -- older clients' version
         end
+        if present(C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID, unit, id) then return true end
     end
+    -- 2) the same by name (catches ranks/IDs we don't know)
     if name then
         if present(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, unit, name, filter) then return true end
         if present(AuraUtil and AuraUtil.FindAuraByName, name, unit, filter) then return true end
     end
+    -- 3) read the classic buff/debuff list by spell ID (UnitAura / UnitBuff / UnitDebuff)
+    for _, fn in ipairs({ UnitAura or false, (filter == "HELPFUL" and UnitBuff or UnitDebuff) or false }) do
+        if fn then
+            for i = 1, 40 do
+                local ok, n, _, _, _, _, _, _, _, _, sid = pcall(fn, unit, i, filter)
+                if not ok or n == nil then break end
+                n, sid = clean(n), clean(sid)
+                if (sid and idset[sid]) or (n and n == name) then return true end
+            end
+        end
+    end
+    -- 4) the newer aura list
     return eachAura(unit, filter, function(n, sid) return (sid and idset[sid]) or (n and n == name) end)
 end
 
@@ -549,14 +565,24 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
         end
         -- each Trueshot check separately, so we can see which one works on this client
         local tsName = spellName(TRUESHOT_IDS[1]) or "Trueshot Aura"
-        local byID = false
-        for _, id in ipairs(TRUESHOT_IDS) do
-            byID = byID or present(C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID, id)
+        local function yn(fn, ...) return present(fn, ...) and "YES" or "no" end
+        local function listHas(fn)
+            if not fn then return "n/a" end
+            for i = 1, 40 do
+                local ok, n, _, _, _, _, _, _, _, _, sid = pcall(fn, "player", i, "HELPFUL")
+                if not ok or n == nil then return "no" end
+                if clean(sid) == 20906 or clean(n) == tsName then return "YES" end
+            end
+            return "no"
         end
-        print(P .. ("Trueshot checks: by ID=%s, by name=%s, AuraUtil=%s, scan=%s"):format(tostring(byID),
-            tostring(present(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, "player", tsName, "HELPFUL")),
-            tostring(present(AuraUtil and AuraUtil.FindAuraByName, tsName, "player", "HELPFUL")),
-            tostring((eachAura("player", "HELPFUL", function(n, sid) return (sid and TRUESHOT_SET[sid]) or n == tsName end)))))
+        print(P .. ("Trueshot 20906 checks: PlayerAuraByID=%s, old PlayerAuraByID=%s, UnitAuraByID=%s"):format(
+            yn(C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID, 20906), yn(GetPlayerAuraBySpellID, 20906),
+            yn(C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID, "player", 20906)))
+        print(P .. ("Trueshot more checks: by name=%s, AuraUtil=%s, UnitAura list=%s, UnitBuff list=%s, scan=%s"):format(
+            yn(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, "player", tsName, "HELPFUL"),
+            yn(AuraUtil and AuraUtil.FindAuraByName, tsName, "player", "HELPFUL"),
+            listHas(UnitAura), listHas(UnitBuff),
+            (eachAura("player", "HELPFUL", function(n, sid) return (sid and TRUESHOT_SET[sid]) or n == tsName end)) and "YES" or "no"))
         local ts, tsHidden = hasTrueshot()
         print(P .. "Trueshot found: " .. tostring(ts) .. (tsHidden and " (some buffs hidden)" or "")
             .. " | Mark on target: " .. tostring((hasMark()))
