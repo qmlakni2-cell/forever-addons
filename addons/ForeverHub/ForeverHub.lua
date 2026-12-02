@@ -25,6 +25,23 @@ end
 
 local db
 local addons = {} -- { name, title, notes, version, reg }
+local updates = {} -- name -> newer version seen on another player
+
+-- "1.10.2" > "1.9" ; non-numeric parts count as 0
+local function Newer(a, b)
+  local x, y = {}, {}
+  for n in tostring(a):gmatch("%d+") do x[#x + 1] = tonumber(n) end
+  for n in tostring(b):gmatch("%d+") do y[#y + 1] = tonumber(n) end
+  if #x == 0 then return false end
+  for i = 1, math.max(#x, #y) do
+    local p, q = x[i] or 0, y[i] or 0
+    if p ~= q then return p > q end
+  end
+  return false
+end
+local function UpdateText(name)
+  return updates[name] and ("|cff00ff00v" .. updates[name] .. " available|r") or ""
+end
 
 local function BuildList()
   wipe(addons)
@@ -71,6 +88,19 @@ end
 local footer = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 footer:SetPoint("BOTTOMLEFT", 160, 16); footer:SetWidth(320); footer:SetJustifyH("LEFT")
 footer:SetText("Download ticks are used by Sync.bat (outside the game).")
+local function UpdateFooter()
+  local n = 0
+  for _ in pairs(updates) do n = n + 1 end
+  footer:SetText(n > 0 and ("|cff00ff00" .. n .. " update(s) available - close the game, run Sync.bat.|r")
+    or "Download ticks are used by Sync.bat (outside the game).")
+end
+
+-- A font string that re-reads its text whenever its page is refreshed.
+local function LiveText(parent, font, fn)
+  local t = parent:CreateFontString(nil, "OVERLAY", font)
+  t.Refresh = function() t:SetText(fn()) end
+  return t
+end
 
 local content = CreateFrame("Frame", nil, f)
 content:SetPoint("TOPLEFT", 160, -32); content:SetPoint("BOTTOMRIGHT", -12, 40)
@@ -125,7 +155,9 @@ local function OverviewPage()
     e:SetPoint("TOPLEFT", 4, y)
     local d = DownloadCheck(p, a, "")
     d:SetPoint("TOPLEFT", 306, y)
-    p.widgets[#p.widgets + 1] = e; p.widgets[#p.widgets + 1] = d
+    local u = LiveText(p, "GameFontNormalSmall", function() return UpdateText(a.name) end)
+    u:SetPoint("LEFT", d, "RIGHT", 8, 0)
+    p.widgets[#p.widgets + 1] = e; p.widgets[#p.widgets + 1] = d; p.widgets[#p.widgets + 1] = u
   end
   return p
 end
@@ -139,7 +171,9 @@ local function AddonPage(a)
   local y = -32 - n:GetStringHeight() - 10
   local e = EnableCheck(p, a); e:SetPoint("TOPLEFT", 4, y)
   local d = DownloadCheck(p, a); d:SetPoint("TOPLEFT", 4, y - 26)
-  p.widgets = { e, d }
+  local u = LiveText(p, "GameFontNormal", function() return UpdateText(a.name) end)
+  u:SetPoint("LEFT", h, "RIGHT", 10, 0)
+  p.widgets = { e, d, u }
   y = y - 64
   if not IsLoaded(a.name) then
     local t = p:CreateFontString(nil, "OVERLAY", "GameFontDisable")
@@ -231,17 +265,84 @@ local function MinimapButton()
   b:SetScript("OnClick", Toggle)
   b:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:AddLine("|cff33ccffForever|r Hub")
+    for name, v in pairs(updates) do GameTooltip:AddDoubleLine(name, "v" .. v .. " available", 1, 1, 1, 0, 1, 0) end
+    if next(updates) then GameTooltip:AddLine("Close the game and run Sync.bat to update.", 0, 1, 0) end
     GameTooltip:AddLine("|cff888888Click to open, drag to move|r"); GameTooltip:Show()
   end)
   b:SetScript("OnLeave", GameTooltip_Hide)
   Place(); b:SetShown(not db.hideMinimap)
 end
 
+---------------------------------------------------------------- version check
+-- WoW can't reach the internet, so hubs tell each other their versions over hidden
+-- addon messages (guild / party / raid). Anyone newer than you -> "update available".
+local PREFIX = "ForeverHub"
+local lastSent, lastReply = {}, {}
+
+local function MyVersions()
+  local t = { ForeverHub = GetMeta("ForeverHub", "Version") }
+  for _, a in ipairs(addons) do
+    if a.installed and a.version ~= "?" then t[a.name] = a.version end
+  end
+  return t
+end
+
+local function Payload()
+  local parts = {}
+  for name, v in pairs(MyVersions()) do parts[#parts + 1] = name .. "=" .. v end
+  return "V1;" .. table.concat(parts, ",")
+end
+
+local function Send(chatType, target)
+  local key = target or chatType
+  if lastSent[key] and GetTime() - lastSent[key] < 60 then return end
+  lastSent[key] = GetTime()
+  pcall(C_ChatInfo.SendAddonMessage, PREFIX, Payload(), chatType, target)
+end
+
+local function Broadcast()
+  if IsInGuild() then Send("GUILD") end
+  if IsInRaid() then Send("RAID") elseif IsInGroup() then Send("PARTY") end
+end
+
+local function OnVersions(msg, sender)
+  local body = msg:match("^V1;(.*)$")
+  if not body then return end
+  local mine, behind = MyVersions(), false
+  for name, v in body:gmatch("([%w_]+)=([^,]+)") do
+    if mine[name] and Newer(v, mine[name]) and (not updates[name] or Newer(v, updates[name])) then
+      updates[name] = v
+      print("|cff33ccffForever|r: " .. name .. " v" .. v .. " is out (you have v" .. mine[name] .. "). Close the game and run Sync.bat.")
+    elseif mine[name] and Newer(mine[name], v) then
+      behind = true
+    end
+  end
+  -- They're behind us on something: whisper our versions back so they find out too.
+  if behind and (not lastReply[sender] or GetTime() - lastReply[sender] > 300) then
+    lastReply[sender] = GetTime()
+    Send("WHISPER", sender)
+  end
+  UpdateFooter()
+  if f:IsShown() and current then Refresh(pages[current]) end
+end
+
 ---------------------------------------------------------------- startup
+
+local comm = CreateFrame("Frame")
+comm:RegisterEvent("CHAT_MSG_ADDON")
+comm:RegisterEvent("GROUP_ROSTER_UPDATE")
+comm:SetScript("OnEvent", function(_, event, prefix, msg, _, sender)
+  if not db then return end
+  if event == "GROUP_ROSTER_UPDATE" then return Broadcast() end
+  if prefix ~= PREFIX or not sender or Ambiguate(sender, "none") == UnitName("player") then return end
+  OnVersions(msg, sender)
+end)
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function()
+  C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+  C_Timer.After(15, Broadcast) -- let the guild roster load first
   ForeverHubDB = ForeverHubDB or {}
   db = ForeverHubDB
   if not db.selected then -- first run: keep everything Sync.bat installed
