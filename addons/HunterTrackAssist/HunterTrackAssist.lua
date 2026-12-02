@@ -212,8 +212,9 @@ local function updateTracking()
 end
 
 -- Walks every aura on a unit (filter "HELPFUL"/"HARMFUL"); calls fn(name, spellId, source) until it returns true.
--- Returns hidden=true if the game hid the aura data (secret values).
+-- Returns hidden=true if nothing matched and some aura's data was hidden (secret values).
 local function eachAura(unit, filter, fn)
+    local hidden = false
     for i = 1, 40 do
         local ok, a = pcall(function()
             if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
@@ -222,26 +223,52 @@ local function eachAura(unit, filter, fn)
             local n, _, _, _, _, exp, src, _, _, sid = UnitAura(unit, i, filter)
             return n and { name = n, spellId = sid, sourceUnit = src, expirationTime = exp }
         end)
-        if not ok or (issecretvalue and issecretvalue(a)) then return false, true end
-        if not a then return false end
-        local n, sid = clean(a.name), clean(a.spellId)
-        if n == nil and sid == nil then return false, true end
-        if fn(n, sid, clean(a.sourceUnit), clean(a.expirationTime)) then return true end
+        if not ok then return false, true end
+        if not a then return false, hidden end
+        local n, sid = nil, nil
+        if not (issecretvalue and issecretvalue(a)) then n, sid = clean(a.name), clean(a.spellId) end
+        if n == nil and sid == nil then
+            hidden = true -- this one aura is hidden; keep looking at the rest
+        elseif fn(n, sid, clean(a.sourceUnit), clean(a.expirationTime)) then
+            return true
+        end
     end
-    return false
+    return false, hidden
+end
+
+-- Asks the game itself whether an aura is there. A non-nil answer means "present",
+-- even when the aura's details (name, ID) are hidden from addons.
+local function present(fn, ...)
+    if not fn then return false end
+    local ok, v = pcall(fn, ...)
+    return ok and v ~= nil
+end
+
+-- true / false, plus hidden=true when no check could see and something was hidden.
+local function auraPresent(unit, filter, ids, idset, name)
+    if unit == "player" and C_UnitAuras then
+        for _, id in ipairs(ids) do
+            if present(C_UnitAuras.GetPlayerAuraBySpellID, id) then return true end
+        end
+    end
+    if name then
+        if present(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, unit, name, filter) then return true end
+        if present(AuraUtil and AuraUtil.FindAuraByName, name, unit, filter) then return true end
+    end
+    return eachAura(unit, filter, function(n, sid) return (sid and idset[sid]) or (n and n == name) end)
 end
 
 local function idSet(ids) local t = {} for _, id in ipairs(ids) do t[id] = true end return t end
 local TRUESHOT_SET, MARK_SET = idSet(TRUESHOT_IDS), idSet(MARK_IDS)
 
 -- Any hunter's Trueshot Aura on you counts: matched by spell ID (any rank) or by name.
-local function hasTrueshot(name)
-    return eachAura("player", "HELPFUL", function(n, sid) return (sid and TRUESHOT_SET[sid]) or (n and n == name) end)
+local function hasTrueshot()
+    return auraPresent("player", "HELPFUL", TRUESHOT_IDS, TRUESHOT_SET, spellName(TRUESHOT_IDS[1]) or "Trueshot Aura")
 end
 
 -- Any hunter's Hunter's Mark on your target counts.
-local function hasMark(name)
-    return eachAura("target", "HARMFUL", function(n, sid) return (sid and MARK_SET[sid]) or (n and n == name) end)
+local function hasMark()
+    return auraPresent("target", "HARMFUL", MARK_IDS, MARK_SET, spellName(MARK_IDS[1]) or "Hunter's Mark")
 end
 
 -- Secure (spell-casting) icons can only be shown/hidden out of combat, so while a reminder is
@@ -255,13 +282,15 @@ local function setSecure(btn, name, fallbackID, visible, texture)
     btn:SetShown(name ~= nil or testMode)
 end
 
-local trueshotShow = true -- last answer; reused while the game hides your buffs
+-- Last clear answer, reused while the game hides your buffs. Starts as "don't show":
+-- when unsure, stay quiet rather than nag while some hunter's aura may be up.
+local trueshotShow = false
 local function updateTrueshot()
     local name = opt("trueshot") and knownName(TRUESHOT_IDS) or nil
     local show = false
     if name then
-        local has, hidden = hasTrueshot(name)
-        if not hidden then trueshotShow = not has end
+        local has, hidden = hasTrueshot()
+        if has then trueshotShow = false elseif not hidden then trueshotShow = true end
         show = trueshotShow and not try(UnitIsDeadOrGhost, "player")
     end
     setSecure(tsBtn, name, TRUESHOT_IDS[1], show or testMode)
@@ -271,7 +300,7 @@ local function updateMark()
     local name = opt("mark") and knownName(MARK_IDS) or nil
     local show = false
     if name and hostileTarget() then
-        local has, hidden = hasMark(name)
+        local has, hidden = hasMark()
         show = hidden or not has -- can't see the target's debuffs: remind anyway
     end
     setSecure(markBtn, name, MARK_IDS[1], show or testMode)
@@ -516,10 +545,21 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
                 print(("  %s (id %s, from %s)%s"):format(tostring(n), tostring(sid), tostring(src),
                     (sid and w[4][sid]) and (" <- " .. w[5]) or ""))
             end)
-            if hidden then print(P .. "the game is hiding " .. w[3] .. " right now.") end
+            if hidden then print(P .. "some " .. w[3] .. " are hidden by the game.") end
         end
-        print(P .. "Trueshot found: " .. tostring((hasTrueshot(knownName(TRUESHOT_IDS) or "Trueshot Aura")))
-            .. " | Mark on target: " .. tostring((hasMark(knownName(MARK_IDS) or "Hunter's Mark")))
+        -- each Trueshot check separately, so we can see which one works on this client
+        local tsName = spellName(TRUESHOT_IDS[1]) or "Trueshot Aura"
+        local byID = false
+        for _, id in ipairs(TRUESHOT_IDS) do
+            byID = byID or present(C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID, id)
+        end
+        print(P .. ("Trueshot checks: by ID=%s, by name=%s, AuraUtil=%s, scan=%s"):format(tostring(byID),
+            tostring(present(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, "player", tsName, "HELPFUL")),
+            tostring(present(AuraUtil and AuraUtil.FindAuraByName, tsName, "player", "HELPFUL")),
+            tostring((eachAura("player", "HELPFUL", function(n, sid) return (sid and TRUESHOT_SET[sid]) or n == tsName end)))))
+        local ts, tsHidden = hasTrueshot()
+        print(P .. "Trueshot found: " .. tostring(ts) .. (tsHidden and " (some buffs hidden)" or "")
+            .. " | Mark on target: " .. tostring((hasMark()))
             .. " | hostile target: " .. tostring(hostileTarget()))
     else toggleWindow() end
 end
