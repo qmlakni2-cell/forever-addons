@@ -17,6 +17,7 @@ local TRUESHOT_IDS = { 20906, 20905, 19506 } -- 20906 = the aura on you when any
 local MARK_IDS = { 1130, 14323, 14324, 14325 }
 local SERPENT_IDS = { 1978, 13549, 13550, 13551, 13552, 13553, 13554, 13555, 25295 }
 local RAPID_ID, RAPID_ICON = 1222087, 236201 -- Rapid Recuperation (Forever talent)
+local RAPID_BUFF = 1242512                     -- the buff it puts on you
 local RAPID_DURATION, RAPID_WARN = 15, 2       -- buff lasts 15s; warn at 2s or less
 local ICON_SIZE = 48
 local P = "|cffabd473HTA|r: "
@@ -77,14 +78,22 @@ local function trackingInfo(i)
     return { name = a, texture = b, active = c, type = d, subType = e, spellID = f }
 end
 
+-- In dungeons the game can hide the tracking list's names/IDs, so remember which
+-- list position each tracking spell had the last time it was readable.
+local trackIdx = {}
 local function findTracking(spellID)
     local wanted = spellName(spellID)
     for i = 1, C_Minimap.GetNumTrackingTypes() do
         local info = trackingInfo(i)
-        if clean(info.spellID) == spellID or (wanted and clean(info.name) == wanted) then
+        local sid = clean(info.spellID)
+        if sid then trackIdx[sid] = i end
+        if sid == spellID or (wanted and clean(info.name) == wanted) then
+            trackIdx[spellID] = i
             return i, info
         end
     end
+    local i = trackIdx[spellID]
+    if i then return i, trackingInfo(i) end
 end
 
 -- Living target you can attack. If the game hides "can attack", fall back to "not a friend".
@@ -95,11 +104,36 @@ local function hostileTarget()
     return try(UnitIsFriend, "player", "target") ~= true
 end
 
+-- Creature type from the target's tooltip ("Level 60 Elite Undead"), for when the game hides UnitCreatureType.
+local function tooltipType()
+    local data = try(C_TooltipInfo and C_TooltipInfo.GetUnit, "target")
+    if type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+    for i = 2, #data.lines do -- line 1 is the name
+        local t = clean(data.lines[i] and data.lines[i].leftText)
+        if type(t) == "string" then
+            for k in pairs(TRACK_FOR_TYPE) do if t:find(k, 1, true) then return k end end
+        end
+    end
+end
+
+-- Target's creature type. Dungeons often hide it, so every type we do see is remembered
+-- by mob name (saved), and used when the game won't say.
+local function creatureType()
+    local name = try(UnitName, "target")
+    local ctype = try(UnitCreatureType, "target")
+    if not TRACK_FOR_TYPE[ctype or ""] then ctype = tooltipType() end
+    if ctype and TRACK_FOR_TYPE[ctype] then
+        if name and db then db.types = db.types or {}; db.types[name] = ctype end
+        return ctype
+    end
+    return name and db and db.types and db.types[name]
+end
+
 -- Tracking spell your target needs, or nil.
 local function wantedTracking()
     if not hostileTarget() then return nil end
     if try(UnitIsPlayer, "target") then return TRACK_FOR_TYPE.Humanoid end -- players are always humanoid
-    local ctype = try(UnitCreatureType, "target")
+    local ctype = creatureType()
     return ctype and TRACK_FOR_TYPE[ctype]
 end
 
@@ -152,13 +186,15 @@ local function makeIcon(name, template, col)
     return b
 end
 
+local activeTrack -- tracking spell last seen active (or clicked), for when the game hides "active"
+
 -- Tracking icon: plain button, so it can show/hide during combat.
 local trackBtn = makeIcon("HunterTrackAssist_Tracking", nil, -1)
 trackBtn:RegisterForClicks("LeftButtonUp")
 trackBtn:SetScript("OnClick", function(self)
     if not self.spellID then return end
     local idx = findTracking(self.spellID)
-    if idx then C_Minimap.SetTracking(idx, true) end
+    if idx then C_Minimap.SetTracking(idx, true); activeTrack = self.spellID end
 end)
 
 -- Trueshot icon: secure button so a click casts the spell. Only shown/hidden out of combat.
@@ -193,12 +229,18 @@ local function updateTracking()
     local want = opt("tracking") and wantedTracking()
     local idx, info
     if want then idx, info = findTracking(want) end
-    if idx and not clean(info.active) then
+    local active = idx and clean(info.active)
+    if idx then
+        if active == nil then active = (activeTrack == want) -- hidden: go by what we last knew
+        elseif active then activeTrack = want end
+    end
+    if idx and not active then
+        local label = clean(info.name) or spellName(want) or ""
         trackBtn.spellID = want
         -- spell icon, not the minimap image (that one has padding and looks smaller)
-        trackBtn.icon:SetTexture(spellTexture(want) or info.texture)
-        trackBtn.tip = "Wrong tracking for this target: click for " .. (clean(info.name) or "?")
-        trackBtn.label:SetText(clean(info.name) or "")
+        trackBtn.icon:SetTexture(spellTexture(want) or clean(info.texture))
+        trackBtn.tip = "Wrong tracking for this target: click for " .. label
+        trackBtn.label:SetText(label)
         trackBtn:Show()
     elseif testMode then
         trackBtn.spellID = nil
@@ -327,24 +369,42 @@ end
 -- Rapid Recuperation: seconds left on the buff. Read from your buffs when the game allows it;
 -- when it hides them (combat on this client), use our own 15s timer from your last Serpent Sting.
 local SERPENT_SET = idSet(SERPENT_IDS)
-local rapidUntil = 0 -- set when you land Serpent Sting
+local rapidUntil = 0   -- set when you land Serpent Sting, or from the buff whenever it's readable
+local rapidSeen = false -- the buff has shown up on you (counts as "has the talent")
 local function rapidLeft()
-    local name, left = spellName(RAPID_ID), nil
+    -- 1) ask for the buff (1242512) directly
+    for _, fn in ipairs({ C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID or false, GetPlayerAuraBySpellID or false }) do
+        if fn then
+            local ok, a = pcall(fn, RAPID_BUFF)
+            if ok and a ~= nil then
+                rapidSeen = true; if db then db.rapidSeen = true end
+                local exp = not (issecretvalue and issecretvalue(a)) and clean(a.expirationTime) or nil
+                if exp and exp > 0 then rapidUntil = exp; return exp - GetTime() end
+                -- it's there but the time is hidden: our timer, or assume it's fine
+                local t = rapidUntil - GetTime()
+                return t > 0 and t or RAPID_DURATION
+            end
+        end
+    end
+    -- 2) look through your buffs
+    local name, left = spellName(RAPID_BUFF) or spellName(RAPID_ID), nil
     local _, hidden = eachAura("player", "HELPFUL", function(n, sid, _, exp)
         -- exp 0 = the passive talent itself (never runs out); only the timed buff counts
-        if (sid == RAPID_ID or (name and n == name)) and exp and exp > 0 then
+        if (sid == RAPID_BUFF or sid == RAPID_ID or (name and n == name)) and exp and exp > 0 then
             left = exp - GetTime()
             return true
         end
     end)
-    if left then return left end
+    if left then rapidSeen = true; if db then db.rapidSeen = true end; rapidUntil = GetTime() + left; return left end
     if hidden then return math.max(0, rapidUntil - GetTime()) end
     return 0
 end
 
 local function updateRapid()
-    local serpent = opt("rapid") and knownName({ RAPID_ID }) and knownName(SERPENT_IDS) or nil
-    local show = serpent and try(UnitAffectingCombat, "player") and rapidLeft() <= RAPID_WARN or false
+    local left = opt("rapid") and rapidLeft() or 0 -- first: seeing the buff also proves the talent
+    local talent = knownName({ RAPID_ID }) or ((rapidSeen or db.rapidSeen) and true)
+    local serpent = opt("rapid") and talent and knownName(SERPENT_IDS) or nil
+    local show = serpent and try(UnitAffectingCombat, "player") and left <= RAPID_WARN or false
     setSecure(rapidBtn, serpent, SERPENT_IDS[1], show or testMode, RAPID_ICON)
 end
 
@@ -543,11 +603,12 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
         local want = wantedTracking()
         print(P .. ("target=%s hostile=%s player=%s type=%s -> wants %s"):format(
             tostring(UnitExists("target")), tostring(hostileTarget()), tostring(try(UnitIsPlayer, "target")),
-            tostring(try(UnitCreatureType, "target")), tostring(want and spellName(want))))
+            tostring(try(UnitCreatureType, "target")) .. " / tooltip " .. tostring(tooltipType()) .. " / remembered " .. tostring(creatureType()),
+            tostring(want and spellName(want))))
         print(P .. ("Hunter's Mark known as: %s | Trueshot known as: %s"):format(
             tostring(knownName(MARK_IDS)), tostring(knownName(TRUESHOT_IDS))))
-        print(P .. ("Rapid Recuperation talent: %s | Serpent Sting: %s | seconds left: %.1f"):format(
-            tostring(knownName({ RAPID_ID })), tostring(knownName(SERPENT_IDS)), rapidLeft()))
+        print(P .. ("Rapid Recuperation talent: %s | buff %d seen: %s | Serpent Sting: %s | seconds left: %.1f"):format(
+            tostring(knownName({ RAPID_ID })), RAPID_BUFF, tostring(rapidSeen), tostring(knownName(SERPENT_IDS)), rapidLeft()))
         print(P .. ("reminders: tracking=%s trueshot=%s mark=%s | %d tracking types:"):format(
             tostring(opt("tracking")), tostring(opt("trueshot")), tostring(opt("mark")), C_Minimap.GetNumTrackingTypes()))
         for i = 1, C_Minimap.GetNumTrackingTypes() do
