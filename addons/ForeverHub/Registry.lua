@@ -1,6 +1,6 @@
 -- Per-addon pages. Options go through each addon's own slash command / saved
 -- variables, so the addons themselves need no changes to appear here.
--- Option kinds: { "check", label, get, set }  { "button", label, run }
+-- Option kinds: { "check", label, get, set }  { "button", label, run }  { "macro", label, macrotext }
 local function slash(key, msg) return function() SlashCmdList[key](msg or "") end end
 
 ForeverHubRegistry = {
@@ -17,10 +17,16 @@ ForeverHubRegistry = {
     { "check", "Auto-invite (no popup)",
       function() return ForeverEnchanterDB and ForeverEnchanterDB.autoInvite end,
       function() SlashCmdList.FOREVERENCHANTER("auto") end },
-    { "check", "Show the ad button",
+    { "check", "Show the on-screen button bar (off = use the buttons below)",
       function() return ForeverEnchanterDB and not ForeverEnchanterDB.hideButton end,
       function() SlashCmdList.FOREVERENCHANTER("button") end },
     { "button", "Post ad", slash("FOREVERENCHANTER", "post") },
+    { "button", "General", function() if ForeverEnchanter then ForeverEnchanter.PostOne("General") end end },
+    { "button", "Trade", function() if ForeverEnchanter then ForeverEnchanter.PostOne("Trade") end end },
+    { "button", "Yell", function() if ForeverEnchanter then ForeverEnchanter.PostOne("Yell") end end },
+    { "button", "Say", function() if ForeverEnchanter then ForeverEnchanter.PostOne("Say") end end },
+    -- same macro as the bar's Star button (star on you + yellow world marker at the cursor)
+    { "macro", "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:14|t Star", "/tm [@player] !1\n/wm [@cursor] 5" },
     { "button", "Scan enchants", slash("FOREVERENCHANTER", "scan") },
     { "button", "Print settings", slash("FOREVERENCHANTER", "list") },
   } },
@@ -49,6 +55,9 @@ ForeverHubRegistry = {
   { name = "WaterBeg", options = {
     { "check", "Beg mages for water",
       function() return WaterBegDB and WaterBegDB.enabled end,
-      function() SlashCmdList.WATERBEG() end },
+      function() SlashCmdList.WATERBEG("") end },
+    { "check", "Show the on-screen Water button (off = use the tick above)",
+      function() return WaterBegDB and not WaterBegDB.hideButton end,
+      function() SlashCmdList.WATERBEG("button") end },
   } },
 }

@@ -40,6 +40,7 @@ b:SetScript("OnEvent", function(_, event, a1, a2)
   if event == "PLAYER_LOGIN" then
     WaterBegDB = WaterBegDB or { enabled = true }
     refresh()
+    b:SetShown(not WaterBegDB.hideButton)
   elseif event == "TRADE_SHOW" then
     partner, gotWater = GetUnitName("NPC", true), false  -- "NPC" = your trade partner
     if WaterBegDB.enabled and select(2, UnitClass("NPC")) == "MAGE" and count(WATER) < MIN then
@@ -54,4 +55,11 @@ b:SetScript("OnEvent", function(_, event, a1, a2)
 end)
 
 SLASH_WATERBEG1 = "/water"
-SlashCmdList.WATERBEG = function() b:Click() end
+SlashCmdList.WATERBEG = function(msg)
+  if msg == "button" then  -- show/hide the on-screen button (ForeverHub has the same switch)
+    WaterBegDB.hideButton = not WaterBegDB.hideButton or nil
+    b:SetShown(not WaterBegDB.hideButton)
+  else
+    b:Click()
+  end
+end

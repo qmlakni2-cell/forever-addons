@@ -196,8 +196,16 @@ local function AddonPage(a)
     end
   end
   for _, o in ipairs(a.reg.options or {}) do
-    if o[1] == "button" then
-      local b = Button(p, o[2], function() o[3](); C_Timer.After(0.1, function() Refresh(p) end) end)
+    if o[1] == "button" or o[1] == "macro" then
+      local b
+      if o[1] == "macro" then -- secure: needed for protected actions like world markers
+        b = CreateFrame("Button", nil, p, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+        b:SetText(o[2]); b:SetSize(math.max(110, b:GetFontString():GetStringWidth() + 24), 22)
+        b:RegisterForClicks("AnyUp", "AnyDown")
+        b:SetAttribute("type", "macro"); b:SetAttribute("macrotext", o[3])
+      else
+        b = Button(p, o[2], function() o[3](); C_Timer.After(0.1, function() Refresh(p) end) end)
+      end
       if bx + b:GetWidth() > 460 then bx, y = 8, y - 28 end
       b:SetPoint("TOPLEFT", bx, y - 4); bx = bx + b:GetWidth() + 6
     end

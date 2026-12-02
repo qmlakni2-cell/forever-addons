@@ -690,3 +690,10 @@ SlashCmdList.FOREVERENCHANTER = function(input)
   end
   Refresh()
 end
+
+-- For ForeverHub's page (same actions as the on-screen bar).
+ForeverEnchanter = {
+  PostAd = function() ns.PostAd() end,
+  PostOne = function(ch) ns.PostOne(ch) end,
+  ToggleUI = function() ns.ToggleUI() end,
+}
