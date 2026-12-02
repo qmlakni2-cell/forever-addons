@@ -518,7 +518,7 @@ f:SetScript("OnUpdate", function(_, elapsed)
     elapsedSince = elapsedSince + elapsed
     if elapsedSince < 0.5 then return end
     elapsedSince = 0
-    if ns.indexed and not warmDone then warmDone = ns.WarmStep(200) end
+    if ns.indexed and not warmDone then warmDone = ns.WarmStep(40) end
     if not dirty then return end
     dirty = false; Refresh()
     if #results < ROWS then runSearch(true); return end   -- page still filling up
@@ -527,7 +527,11 @@ f:SetScript("OnUpdate", function(_, elapsed)
 end)
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-ev:SetScript("OnEvent", function() if f:IsShown() then dirty = true end end)
+ev:SetScript("OnEvent", function(_, _, id, ok)
+    -- grab it into our cache right away, before the game's small cache drops it again
+    if ok ~= false and id and ns.items[id] then ns.Info(id) end
+    if f:IsShown() then dirty = true end
+end)
 
 f:SetScript("OnShow", function() Refresh(); runSearch() end)
 f:SetScript("OnHide", CloseMenu)

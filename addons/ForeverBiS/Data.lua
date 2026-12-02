@@ -134,27 +134,40 @@ end
 ---------------------------------------------------------------------------
 -- Item info (needs the game's item cache; nil until loaded)
 ---------------------------------------------------------------------------
-local statCache = {}
+-- Our own copy of every item once the game has loaded it, saved between sessions.
+-- The game's item cache is small: loading thousands of AtlasLoot items pushed
+-- earlier ones out again, so names flipped back to "loading" and everything was
+-- re-asked over and over. Bump CACHE_VER if the stored fields ever change.
+local CACHE_VER = 1
+local function Cache()
+    local db = ns.DB()
+    if db.cacheVer ~= CACHE_VER then db.items = {}; db.cacheVer = CACHE_VER end
+    return db.items
+end
+ns.Cache = Cache
 
 -- name, link, quality, itemLevel, icon - or nil while the item isn't loaded yet
 function ns.Info(id)
-    local name, link, quality, ilvl, _, _, _, _, _, icon = GetItemInfo(id)
-    if not name then
-        if RequestLoad then pcall(RequestLoad, id) end
-        return nil
+    local cache = Cache()
+    local c = cache[id]
+    if not c then
+        local name, link, quality, ilvl, _, _, _, _, _, icon = GetItemInfo(id)
+        if not name then
+            if RequestLoad then pcall(RequestLoad, id) end
+            return nil
+        end
+        local st = {}
+        for k, v in pairs(GetItemStats(link) or {}) do if type(v) == "number" then st[k] = v end end
+        c = { name, link, quality, ilvl, icon, st }
+        cache[id] = c
     end
-    return name, link, quality, ilvl, icon
+    return c[1], c[2], c[3], c[4], c[5]
 end
 
 function ns.Stats(id)
-    if statCache[id] then return statCache[id] end
-    local _, link = ns.Info(id)
-    if not link then return nil end
-    local raw = GetItemStats(link) or {}
-    local t = {}
-    for k, v in pairs(raw) do if type(v) == "number" then t[k] = v end end
-    statCache[id] = t
-    return t
+    local c = Cache()[id]
+    if not c and ns.Info(id) then c = Cache()[id] end
+    return c and c[6]
 end
 
 -- Your stat weights for a class (saved); starts as a copy of the defaults above.
@@ -264,23 +277,36 @@ function ns.BuildIndex()
         end
     end
     ns.indexed = true
+    -- copy whatever the game already has in memory (no requests; the rest loads in the background)
+    local cache = Cache()
+    for _, e in ipairs(ns.list) do
+        if not cache[e.id] and GetItemInfo(e.id) then ns.Info(e.id) end
+    end
     return true
 end
 
 -- How many indexed items the game has loaded (names/stats are only known once loaded).
 function ns.LoadedCount()
     local n = 0
-    for _, e in ipairs(ns.list) do if GetItemInfo(e.id) then n = n + 1 end end
+    local cache = Cache()
+    for _, e in ipairs(ns.list) do if cache[e.id] then n = n + 1 end end
     return n
 end
 
--- Ask the game to load indexed items a batch at a time (so names/stats become searchable).
-local warmPos = 1
+-- Ask the game for up to `batch` items we don't have yet. Goes over the list a few
+-- times (some requests fail or arrive late); returns true when there's nothing left to do.
+local warmPos, passes = 1, 0
 function ns.WarmStep(batch)
-    local last = math.min(#ns.list, warmPos + batch - 1)
-    for i = warmPos, last do ns.Info(ns.list[i].id) end
-    warmPos = last + 1
-    return warmPos > #ns.list
+    local cache, asked = Cache(), 0
+    while asked < batch and passes < 3 do
+        local e = ns.list[warmPos]
+        if not e then warmPos, passes = 1, passes + 1; break -- give answers time to arrive
+        else
+            if not cache[e.id] then ns.Info(e.id); asked = asked + 1 end
+            warmPos = warmPos + 1
+        end
+    end
+    return passes >= 3
 end
 
 ---------------------------------------------------------------------------
@@ -290,7 +316,9 @@ end
 -- returns array of { e = entry, value = number } sorted high to low
 function ns.Search(f)
     local out, text = {}, f.text and f.text ~= "" and f.text:lower() or nil
+    local cache = Cache() -- only items we already have; never pokes the game here
     for _, e in ipairs(ns.list) do
+      if cache[e.id] then
         if (not f.cat or e.cat == f.cat) and (not f.inst or e.inst == f.inst)
             and (not f.usable or ns.Usable(e, f.class)) then
             local okSlot = not f.slot
@@ -314,6 +342,7 @@ function ns.Search(f)
                 end
             end
         end
+      end
     end
     table.sort(out, function(a, b)
         if a.value ~= b.value then return a.value > b.value end
