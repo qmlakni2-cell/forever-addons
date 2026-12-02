@@ -2,7 +2,7 @@
 ## Title: Hunter Track Assist
 ## Notes: Clickable hunter reminders that work anywhere: tracking, Trueshot Aura, Hunter's Mark, Rapid Recuperation. /hta or minimap button.
 ## Author: You
-## Version: 1.6.0
+## Version: 1.7.0
 ## SavedVariables: HunterTrackAssistDB
 
 HunterTrackAssist.lua

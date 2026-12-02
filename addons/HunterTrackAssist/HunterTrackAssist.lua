@@ -22,12 +22,13 @@ local RAPID_DURATION, RAPID_WARN = 15, 2       -- buff lasts 15s; warn at 2s or 
 local ICON_SIZE = 48
 local P = "|cffabd473HTA|r: "
 
-local DEFAULTS = { tracking = true, trueshot = true, mark = true, rapid = true, minimap = true }
+local DEFAULTS = { tracking = true, trueshot = true, mark = true, rapid = true, minimap = true, clickthrough = false }
 local OPTIONS = { -- order shown in the window and the hub
     { "tracking", "Tracking reminder (wrong tracking for your target)" },
     { "trueshot", "Trueshot Aura reminder" },
     { "mark",     "Hunter's Mark reminder" },
     { "rapid",    "Rapid Recuperation reminder (in combat, 2s or less left)" },
+    { "clickthrough", "Click-through icons (only the tracking icon stays clickable)" },
     { "minimap",  "Minimap button" },
 }
 
@@ -98,15 +99,18 @@ end
 
 -- Living target you can attack. If the game hides "can attack", fall back to "not a friend".
 local function hostileTarget()
-    if not UnitExists("target") or try(UnitIsDead, "target") then return false end
+    local ok, ex = pcall(UnitExists, "target")
+    if not ok then return false end
+    if not (issecretvalue and issecretvalue(ex)) and not ex then return false end -- hidden = assume there
+    if try(UnitIsDead, "target") then return false end
     local can = try(UnitCanAttack, "player", "target")
     if can ~= nil then return can and true or false end
     return try(UnitIsFriend, "player", "target") ~= true
 end
 
--- Creature type from the target's tooltip ("Level 60 Elite Undead"), for when the game hides UnitCreatureType.
-local function tooltipType()
-    local data = try(C_TooltipInfo and C_TooltipInfo.GetUnit, "target")
+-- Creature type from a unit's tooltip ("Level 60 Elite Undead"), for when the game hides UnitCreatureType.
+local function tooltipType(unit)
+    local data = try(C_TooltipInfo and C_TooltipInfo.GetUnit, unit)
     if type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
     for i = 2, #data.lines do -- line 1 is the name
         local t = clean(data.lines[i] and data.lines[i].leftText)
@@ -116,17 +120,35 @@ local function tooltipType()
     end
 end
 
--- Target's creature type. Dungeons often hide it, so every type we do see is remembered
--- by mob name (saved), and used when the game won't say.
-local function creatureType()
-    local name = try(UnitName, "target")
-    local ctype = try(UnitCreatureType, "target")
-    if not TRACK_FOR_TYPE[ctype or ""] then ctype = tooltipType() end
-    if ctype and TRACK_FOR_TYPE[ctype] then
-        if name and db then db.types = db.types or {}; db.types[name] = ctype end
-        return ctype
+-- Keys a mob is remembered by: its NPC ID (from the GUID) and its name, whichever the game shows.
+local function mobKeys(unit)
+    local guid, name = try(UnitGUID, unit), try(UnitName, unit)
+    local npc = type(guid) == "string" and guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)") or nil
+    return npc and ("npc" .. npc), name
+end
+
+-- Dungeons often hide creature types. Every type we do see (target, mouseover, nameplates)
+-- is remembered by NPC ID and name (saved), and used when the game won't say.
+local function learnType(unit)
+    local ctype = try(UnitCreatureType, unit)
+    if not TRACK_FOR_TYPE[ctype or ""] then ctype = tooltipType(unit) end
+    if not (ctype and TRACK_FOR_TYPE[ctype]) then return nil end
+    if db then
+        db.types = db.types or {}
+        local npc, name = mobKeys(unit)
+        if npc then db.types[npc] = ctype end
+        if name then db.types[name] = ctype end
     end
-    return name and db and db.types and db.types[name]
+    return ctype
+end
+
+local function creatureType()
+    local ctype = learnType("target")
+    if ctype then return ctype end
+    local types = db and db.types
+    if not types then return nil end
+    local npc, name = mobKeys("target")
+    return (npc and types[npc]) or (name and types[name])
 end
 
 -- Tracking spell your target needs, or nil.
@@ -338,6 +360,8 @@ local function setSecure(btn, name, fallbackID, visible, texture)
     btn:SetAttribute("spell", name)
     btn.icon:SetTexture(texture or spellTexture(name or fallbackID) or 134400)
     btn:SetShown(name ~= nil or testMode)
+    -- click-through option (test mode keeps them grabbable so you can still move them)
+    btn:EnableMouse(testMode or not opt("clickthrough"))
 end
 
 -- Last clear answer, reused while the game hides your buffs. Starts as "don't show":
@@ -416,13 +440,21 @@ local function onSpellCast(spellID)
     end
 end
 
+-- Each reminder runs on its own: an error in one (the game changing something in
+-- dungeons, say) no longer stops the others. The last error is shown by /hta track.
+local lastError
+local function safe(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then lastError = tostring(err) end
+end
+
 local minimapBtn
 local function updateAll()
     if not db then return end
-    updateTracking()
-    updateTrueshot()
-    updateMark()
-    updateRapid()
+    safe(updateTracking)
+    safe(updateTrueshot)
+    safe(updateMark)
+    safe(updateRapid)
     if minimapBtn then minimapBtn:SetShown(opt("minimap")) end
 end
 
@@ -554,9 +586,15 @@ f:RegisterEvent("SPELLS_CHANGED")
 f:RegisterEvent("PLAYER_DEAD")
 f:RegisterEvent("PLAYER_ALIVE")
 f:RegisterEvent("PLAYER_UNGHOST")
+f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+f:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 f:RegisterUnitEvent("UNIT_AURA", "player", "target")
 f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
+    -- learn mob types from mouseover and nameplates whenever the game shows them,
+    -- so they're known later when a dungeon hides them on your target
+    if event == "UPDATE_MOUSEOVER_UNIT" then return safe(learnType, "mouseover") end
+    if event == "NAME_PLATE_UNIT_ADDED" then return safe(learnType, arg1) end
     if event == "ADDON_LOADED" then
         if arg1 ~= "HunterTrackAssist" then return end
         HunterTrackAssistDB = HunterTrackAssistDB or {}
@@ -567,21 +605,23 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
         return
     end
     if not db then return end
-    if event == "UNIT_SPELLCAST_SUCCEEDED" then return onSpellCast(arg3) end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then return safe(onSpellCast, arg3) end
     if event == "UNIT_AURA" then
-        if arg1 == "player" then updateTrueshot() else updateMark() end
+        if arg1 == "player" then safe(updateTrueshot) else safe(updateMark) end
         return
     end
     updateAll()
 end)
 
--- The 2-second warning has no game event, so re-check Rapid Recuperation a few times a second.
+-- Re-check a few times a second: the Rapid Recuperation 2s warning has no game event, and
+-- a target's type can become readable a moment after you target it.
 local tick = 0
 f:SetScript("OnUpdate", function(_, elapsed)
     tick = tick + elapsed
-    if tick < 0.2 or not db or not opt("rapid") then return end
+    if tick < 0.2 or not db then return end
     tick = 0
-    updateRapid()
+    if opt("tracking") or testMode then safe(updateTracking) end
+    if opt("rapid") then safe(updateRapid) end
 end)
 
 -- For ForeverHub's page.
@@ -603,7 +643,9 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
         local want = wantedTracking()
         print(P .. ("target=%s hostile=%s player=%s type=%s -> wants %s"):format(
             tostring(UnitExists("target")), tostring(hostileTarget()), tostring(try(UnitIsPlayer, "target")),
-            tostring(try(UnitCreatureType, "target")) .. " / tooltip " .. tostring(tooltipType()) .. " / remembered " .. tostring(creatureType()),
+            tostring(try(UnitCreatureType, "target")) .. " / tooltip " .. tostring(tooltipType("target"))
+                .. " / remembered " .. tostring(creatureType()) .. " / id " .. tostring(mobKeys("target"))
+                .. " name " .. tostring(select(2, mobKeys("target"))),
             tostring(want and spellName(want))))
         print(P .. ("Hunter's Mark known as: %s | Trueshot known as: %s"):format(
             tostring(knownName(MARK_IDS)), tostring(knownName(TRUESHOT_IDS))))
@@ -616,6 +658,9 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
             print(("  %d. %s (spell %s) %s"):format(i, tostring(clean(info.name)), tostring(clean(info.spellID)),
                 clean(info.active) and "|cff00ff00active|r" or ""))
         end
+        local n = 0
+        for _ in pairs(db.types or {}) do n = n + 1 end
+        print(P .. "mob types remembered: " .. n .. " | last error: " .. tostring(lastError or "none"))
     elseif msg == "auras" then -- diagnostic: what the addon sees on you
         for _, w in ipairs({ { "player", "HELPFUL", "your buffs", TRUESHOT_SET, "Trueshot" },
                              { "target", "HARMFUL", "target debuffs", MARK_SET, "Hunter's Mark" } }) do
