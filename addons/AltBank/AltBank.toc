@@ -1,0 +1,10 @@
+## Interface: 16001, 11507, 110207
+## Title: AltBank
+## Notes: Remembers bags and banks of all your characters. /altbank
+## Author: You
+## Version: 1.8
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## SavedVariables: AltBankDB
+## OptionalDeps: TradeSkillMaster, Auctionator
+
+AltBank.lua

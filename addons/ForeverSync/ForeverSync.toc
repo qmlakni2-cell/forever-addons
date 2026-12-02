@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: ForeverSync
+## Notes: Pick which of my addons Sync.bat downloads from GitHub. /fsync
+## SavedVariables: ForeverSyncDB
+
+Manifest.lua
+ForeverSync.lua

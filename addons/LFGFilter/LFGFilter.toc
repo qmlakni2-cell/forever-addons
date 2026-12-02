@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: LFG Filter
+## Notes: Filter the Looking For Group browser by class and role (tank/healer/dps).
+## SavedVariables: LFGFilterDB
+
+LFGFilter.lua

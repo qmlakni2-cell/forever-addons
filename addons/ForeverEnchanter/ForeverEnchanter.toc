@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Forever Enchanter
+## Notes: Posts your enchanting ad and pops up an invite when someone asks for one of your enchants.
+## Author: You
+## Version: 1.0
+## OptionalDeps: Auctionator
+## SavedVariables: ForeverEnchanterDB
+
+Match.lua
+Core.lua

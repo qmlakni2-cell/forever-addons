@@ -1,0 +1,5 @@
+## Interface: 16001
+## Title: WaterBeg
+## Notes: Whispers mages for water when you open trade with less than 20 Conjured Crystal Water.
+## SavedVariables: WaterBegDB
+WaterBeg.lua

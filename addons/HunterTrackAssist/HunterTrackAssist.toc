@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Hunter Track Assist
+## Notes: Raid boss tracking reminder (clickable) and Trueshot Aura reminder for Hunters.
+## Author: You
+## Version: 1.1.0
+## SavedVariables: HunterTrackAssistDB
+
+HunterTrackAssist.lua
