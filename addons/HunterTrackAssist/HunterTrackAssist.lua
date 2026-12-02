@@ -435,7 +435,6 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
                 clean(info.active) and "|cff00ff00active|r" or ""))
         end
     elseif msg == "auras" then -- diagnostic: what the addon sees on you
-        print(P .. "your buffs:")
         for _, w in ipairs({ { "player", "HELPFUL", "your buffs", TRUESHOT_SET, "Trueshot" },
                              { "target", "HARMFUL", "target debuffs", MARK_SET, "Hunter's Mark" } }) do
             print(P .. w[3] .. ":")
