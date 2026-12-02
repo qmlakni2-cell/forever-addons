@@ -5,12 +5,18 @@ local A = C_AddOns or {}
 local GetInfo = A.GetAddOnInfo or GetAddOnInfo
 local GetMeta = A.GetAddOnMetadata or GetAddOnMetadata
 local IsLoaded = A.IsAddOnLoaded or IsAddOnLoaded
-local Enable = A.EnableAddOn or EnableAddOn
-local Disable = A.DisableAddOn or DisableAddOn
+local EnableFn = A.EnableAddOn or EnableAddOn
+local DisableFn = A.DisableAddOn or DisableAddOn
+local Save = A.SaveAddOns or SaveAddOns
+-- This client keys per-character addon state by GUID (same as BigWigs/EllesmereUI).
+-- Set both the all-characters and this-character state so neither overrides the other.
+local function SetEnabled(n, on)
+  local fn, me = on and EnableFn or DisableFn, UnitGUID("player")
+  fn(n); fn(n, me)
+  if Save then Save() end
+end
 local function IsEnabled(n)
-  local me = UnitName("player")
-  if A.GetAddOnEnableState then return A.GetAddOnEnableState(n, me) > 0 end
-  return GetAddOnEnableState(me, n) > 0
+  return (A.GetAddOnEnableState or GetAddOnEnableState)(n, UnitGUID("player")) > 0
 end
 local function Installed(n)
   local ok, _, _, _, _, reason = pcall(GetInfo, n)
@@ -91,7 +97,7 @@ local function EnableCheck(parent, a, label)
     function() return a.installed and IsEnabled(a.name) end,
     function(v)
       if not a.installed then return print("|cff33ccffForever|r: " .. a.title .. " isn't installed yet - tick Download and run Sync.bat.") end
-      if v then Enable(a.name) else Disable(a.name) end
+      SetEnabled(a.name, v)
     end)
 end
 local function DownloadCheck(parent, a, label)
