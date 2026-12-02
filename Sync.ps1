@@ -20,10 +20,20 @@ else {
 }
 # selection from the newest ForeverHub.lua SavedVariables
 $sv = Get-ChildItem "$wow\WTF\Account\*\SavedVariables\ForeverHub.lua" -ErrorAction SilentlyContinue | Sort LastWriteTime -Desc | Select -First 1
-$sel = if ($sv) { [regex]::Matches((Get-Content $sv -Raw), '\["([^"]+)"\]\s*=\s*true') | % { $_.Groups[1].Value } }
+$raw = if ($sv) { Get-Content $sv -Raw } else { "" }
+function Get-Ticked($key) {  # names set to true inside ForeverHubDB[key] = { ... }
+  if ($raw -match ('\["' + $key + '"\]\s*=\s*\{([^}]*)\}')) {
+    [regex]::Matches($Matches[1], '\["([^"]+)"\]\s*=\s*true') | % { $_.Groups[1].Value }
+  }
+}
+$sel = @(Get-Ticked "selected")
+$hasSeen = $raw -match '\["seen"\]'
+$seen = @(Get-Ticked "seen")
 $all = Get-ChildItem "$src\addons" -Directory
 foreach ($a in $all) {
-  if ($sel -and $sel -notcontains $a.Name -and $a.Name -ne "ForeverHub") { continue }
+  # install: everything on first use, ticked addons, the hub itself, and addons the hub has never shown (new)
+  $new = $hasSeen -and ($seen -notcontains $a.Name)
+  if ($sel.Count -gt 0 -and $sel -notcontains $a.Name -and $a.Name -ne "ForeverHub" -and -not $new) { continue }
   Remove-Item "$dest\$($a.Name)" -Recurse -Force -ErrorAction SilentlyContinue
   Copy-Item $a.FullName "$dest\$($a.Name)" -Recurse; "updated $($a.Name)"
 }

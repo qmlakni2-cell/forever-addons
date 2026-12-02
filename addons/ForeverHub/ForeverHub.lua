@@ -382,6 +382,16 @@ ev:SetScript("OnEvent", function()
     db.selected = {}
     for _, m in ipairs(ForeverHubManifest or {}) do db.selected[m.name] = true end
   end
+  -- New addons in the repo start ticked for download. "seen" = addons the hub has shown you;
+  -- the first time this runs, everything you already had or chose counts as seen.
+  if not db.seen then
+    db.seen = {}
+    for name in pairs(db.selected) do db.seen[name] = true end
+    for _, m in ipairs(ForeverHubManifest or {}) do if m.installed then db.seen[m.name] = true end end
+  end
+  for _, m in ipairs(ForeverHubManifest or {}) do
+    if not db.seen[m.name] then db.seen[m.name] = true; db.selected[m.name] = true end
+  end
   Build()
   MinimapButton()
 end)

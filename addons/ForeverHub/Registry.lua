@@ -13,6 +13,9 @@ ForeverHubRegistry = {
       function() SlashCmdList.ALTBANK("minimap") end },
   } },
 
+  { name = "ForeverBiS", open = function() if ForeverBiS then ForeverBiS.Toggle() end end,
+    openLabel = "Open Forever BiS", options = {} },
+
   { name = "ForeverEnchanter", open = slash("FOREVERENCHANTER"), options = {
     { "check", "Detect enchant requests in chat",
       function() return ForeverEnchanterDB and ForeverEnchanterDB.enabled end,
