@@ -317,7 +317,9 @@ local function updateMark()
     local show = false
     if name and hostileTarget() then
         local has, hidden = hasMark()
-        show = hidden or not has -- can't see the target's debuffs: remind anyway
+        -- only when the target clearly has no Mark; if some of its debuffs are hidden
+        -- from addons, a Mark could be among them, so stay quiet
+        show = not has and not hidden
     end
     setSecure(markBtn, name, MARK_IDS[1], show or testMode)
 end
@@ -583,9 +585,31 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
             yn(AuraUtil and AuraUtil.FindAuraByName, tsName, "player", "HELPFUL"),
             listHas(UnitAura), listHas(UnitBuff),
             (eachAura("player", "HELPFUL", function(n, sid) return (sid and TRUESHOT_SET[sid]) or n == tsName end)) and "YES" or "no"))
+        -- each Hunter's Mark check on the target separately
+        local mkName = spellName(MARK_IDS[1]) or "Hunter's Mark"
+        local function targetListHas(fn)
+            if not fn then return "n/a" end
+            for i = 1, 40 do
+                local ok, n, _, _, _, _, _, _, _, _, sid = pcall(fn, "target", i, "HARMFUL")
+                if not ok or n == nil then return "no" end
+                sid = clean(sid)
+                if (sid and MARK_SET[sid]) or clean(n) == mkName then return "YES" end
+            end
+            return "no"
+        end
+        local byID = "no"
+        for _, id in ipairs(MARK_IDS) do
+            if present(C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID, "target", id) then byID = "YES" end
+        end
+        print(P .. ("Mark checks: UnitAuraByID=%s, by name=%s, AuraUtil=%s, UnitAura list=%s, UnitDebuff list=%s, scan=%s"):format(
+            byID, yn(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, "target", mkName, "HARMFUL"),
+            yn(AuraUtil and AuraUtil.FindAuraByName, mkName, "target", "HARMFUL"),
+            targetListHas(UnitAura), targetListHas(UnitDebuff),
+            (eachAura("target", "HARMFUL", function(n, sid) return (sid and MARK_SET[sid]) or n == mkName end)) and "YES" or "no"))
         local ts, tsHidden = hasTrueshot()
+        local mk, mkHidden = hasMark()
         print(P .. "Trueshot found: " .. tostring(ts) .. (tsHidden and " (some buffs hidden)" or "")
-            .. " | Mark on target: " .. tostring((hasMark()))
+            .. " | Mark on target: " .. tostring(mk) .. (mkHidden and " (some debuffs hidden)" or "")
             .. " | hostile target: " .. tostring(hostileTarget()))
     else toggleWindow() end
 end
