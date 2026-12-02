@@ -1,4 +1,4 @@
-# Downloads the repo and copies ticked addons (from /fsync in-game) into AddOns.
+# Downloads the repo and copies ticked addons (in-game: /forever, Download column) into AddOns.
 # No ticks saved yet = installs everything. Unticked addons are left alone, never deleted.
 $Repo = "qmlakni2-cell/forever-addons"
 $ErrorActionPreference = "Stop"
@@ -18,12 +18,12 @@ else {
   Invoke-WebRequest "https://github.com/$Repo/archive/refs/heads/main.zip" -OutFile "$tmp\r.zip"
   Expand-Archive "$tmp\r.zip" $tmp; $src = (Get-ChildItem $tmp -Directory | Select -First 1).FullName
 }
-# selection from the newest ForeverSync.lua SavedVariables
-$sv = Get-ChildItem "$wow\WTF\Account\*\SavedVariables\ForeverSync.lua" -ErrorAction SilentlyContinue | Sort LastWriteTime -Desc | Select -First 1
+# selection from the newest ForeverHub.lua SavedVariables
+$sv = Get-ChildItem "$wow\WTF\Account\*\SavedVariables\ForeverHub.lua" -ErrorAction SilentlyContinue | Sort LastWriteTime -Desc | Select -First 1
 $sel = if ($sv) { [regex]::Matches((Get-Content $sv -Raw), '\["([^"]+)"\]\s*=\s*true') | % { $_.Groups[1].Value } }
 $all = Get-ChildItem "$src\addons" -Directory
 foreach ($a in $all) {
-  if ($sel -and $sel -notcontains $a.Name -and $a.Name -ne "ForeverSync") { continue }
+  if ($sel -and $sel -notcontains $a.Name -and $a.Name -ne "ForeverHub") { continue }
   Remove-Item "$dest\$($a.Name)" -Recurse -Force -ErrorAction SilentlyContinue
   Copy-Item $a.FullName "$dest\$($a.Name)" -Recurse; "updated $($a.Name)"
 }
@@ -33,6 +33,7 @@ $lines = foreach ($a in $all) {
   $q = { param($s) '"' + ("$s".Replace('\','\\').Replace('"','\"')) + '"' }
   "  { name=$(& $q $a.Name), title=$(& $q $(if($t.Title){$t.Title}else{$a.Name})), notes=$(& $q $t.Notes), version=$(& $q $(if($t.Version){$t.Version}else{"?"})), installed=$((Test-Path "$dest\$($a.Name)").ToString().ToLower()) },"
 }
-Set-Content "$dest\ForeverSync\Manifest.lua" ("ForeverSyncManifest = {`n" + ($lines -join "`n") + "`n}") -Encoding UTF8
+Remove-Item "$dest\ForeverSync" -Recurse -Force -ErrorAction SilentlyContinue  # replaced by ForeverHub
+[IO.File]::WriteAllText("$dest\ForeverHub\Manifest.lua", "ForeverHubManifest = {`n" + ($lines -join "`n") + "`n}")  # no BOM
 Remove-Item $tmp -Recurse -Force
 "Done. /reload in game."
