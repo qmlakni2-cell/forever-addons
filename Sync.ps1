@@ -2,11 +2,18 @@
 # No ticks saved yet = installs everything. Unticked addons are left alone, never deleted.
 $Repo = "qmlakni2-cell/forever-addons"
 $ErrorActionPreference = "Stop"
-$wow = Resolve-Path "$PSScriptRoot\..\..\.."          # ...\_forever_ (Interface\Projects addons\ForeverAddons -> up 3)
+# WoW folder (the one containing Wow.exe): remembered next to this script, asked once.
+$cfg = "$PSScriptRoot\wowpath.txt"
+$wow = if (Test-Path $cfg) { (Get-Content $cfg -Raw).Trim() }
+if (-not $wow -or -not (Test-Path "$wow\Interface")) {
+  $wow = (Read-Host "Path to your WoW folder (contains Wow.exe)").Trim('" ')
+  if (-not (Test-Path "$wow\Interface")) { throw "No Interface folder in $wow" }
+  Set-Content $cfg $wow
+}
 $dest = "$wow\Interface\AddOns"
 $tmp = Join-Path $env:TEMP "foreversync"; Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $tmp | Out-Null
-if ($Repo -eq "OWNER/REPO") { $src = $PSScriptRoot }  # local test mode
+if ($env:FSYNC_LOCAL) { $src = $PSScriptRoot }  # local test mode
 else {
   Invoke-WebRequest "https://github.com/$Repo/archive/refs/heads/main.zip" -OutFile "$tmp\r.zip"
   Expand-Archive "$tmp\r.zip" $tmp; $src = (Get-ChildItem $tmp -Directory | Select -First 1).FullName
