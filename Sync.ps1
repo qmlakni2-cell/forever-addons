@@ -1,6 +1,6 @@
 # Downloads the repo and copies ticked addons (from /fsync in-game) into AddOns.
 # No ticks saved yet = installs everything. Unticked addons are left alone, never deleted.
-$Repo = "OWNER/REPO"   # <- set by publish step
+$Repo = "qmlakni2-cell/forever-addons"
 $ErrorActionPreference = "Stop"
 $wow = Resolve-Path "$PSScriptRoot\..\..\.."          # ...\_forever_ (Interface\Projects addons\ForeverAddons -> up 3)
 $dest = "$wow\Interface\AddOns"
