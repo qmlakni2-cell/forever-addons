@@ -68,6 +68,7 @@ local function knownName(ids)
     -- Last resort: looking a spell up by name only works for spells in your spellbook.
     local name = spellName(ids[1])
     if name and (try(C_Spell and C_Spell.GetSpellInfo, name) or try(GetSpellInfo, name)) then return name end
+    return nil -- explicit, so tostring(knownName(...)) works for unknown spells
 end
 
 local function trackingInfo(i)
