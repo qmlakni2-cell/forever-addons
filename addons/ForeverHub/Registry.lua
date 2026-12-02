@@ -3,18 +3,6 @@
 -- Option kinds: { "check", label, get, set }  { "button", label, run }
 local function slash(key, msg) return function() SlashCmdList[key](msg or "") end end
 
--- TerraWoW settings live in TerraWoWDB.settings / TerraWoWCharDB.settings; set them via /terra config
-local function terra(key, label, default, char)
-  return { "check", label,
-    function()
-      local db = char and TerraWoWCharDB or TerraWoWDB
-      local v = db and db.settings and db.settings[key]
-      if v == nil then return default end
-      return v
-    end,
-    function(v) SlashCmdList.TERRAWOW("config " .. key .. (v and " on" or " off")) end }
-end
-
 ForeverHubRegistry = {
   { name = "AltBank", open = slash("ALTBANK"), options = {
     { "check", "Hide AltBank's own minimap button",
@@ -46,14 +34,6 @@ ForeverHubRegistry = {
 
   { name = "LFGFilter", open = slash("LFGFILTER"), options = {
     { "button", "Toggle debug", slash("LFGFILTER", "debug") },
-  } },
-
-  { name = "TerraWoW", open = slash("TERRAWOW"), options = {
-    terra("mapPins", "Bounty pins on the world map", true),
-    terra("hud", "Hunter panel during a bounty", true),
-    terra("recorder", "Recorder mode (this character)", false, true),
-    terra("debug", "Debug messages", false),
-    { "button", "List commands", slash("TERRAWOW", "help") },
   } },
 
   { name = "WaterBeg", options = {
