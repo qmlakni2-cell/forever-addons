@@ -16,9 +16,10 @@ local MARK_IDS = { 1130, 14323, 14324, 14325 }
 local ICON_SIZE = 48
 local P = "|cffabd473HTA|r: "
 
-local DEFAULTS = { tracking = true, trueshot = true, mark = true, everywhere = false, minimap = true }
+local DEFAULTS = { tracking = true, pvp = true, trueshot = true, mark = true, everywhere = false, minimap = true }
 local OPTIONS = { -- order shown in the window and the hub
     { "tracking",   "Tracking reminder (wrong tracking for your target)" },
+    { "pvp",        "Tracking reminder on enemy players (Humanoid, anywhere)" },
     { "trueshot",   "Trueshot Aura reminder" },
     { "mark",       "Hunter's Mark reminder" },
     { "everywhere", "Active everywhere (any hostile mob, not just raid bosses)" },
@@ -74,6 +75,10 @@ local function inRaid()
     return kind == "raid"
 end
 local function active() return opt("everywhere") or inRaid() end
+
+local function enemyPlayer()
+    return clean(UnitIsPlayer("target")) and clean(UnitCanAttack("player", "target")) and true or false
+end
 
 -- Raid boss, or (everywhere mode) any attackable non-player target.
 local function relevantTarget()
@@ -154,7 +159,9 @@ markBtn.label:SetText("Mark")
 local function updateTracking()
     local want
     if opt("tracking") then
-        if relevantTarget() then
+        if UnitExists("target") and not clean(UnitIsDead("target")) and opt("pvp") and enemyPlayer() then
+            want = TRACK_FOR_TYPE.Humanoid -- players are always humanoid
+        elseif relevantTarget() then
             local ctype = clean(UnitCreatureType("target"))
             want = ctype and TRACK_FOR_TYPE[ctype]
         end
@@ -415,6 +422,18 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
     if msg == "reset" then resetPositions()
     elseif msg == "test" then setTest(not testMode)
     elseif msg == "all" then db.everywhere = not opt("everywhere"); updateAll()
+    elseif msg == "track" then -- diagnostic: why the tracking icon does/doesn't show
+        local ctype = UnitExists("target") and clean(UnitCreatureType("target"))
+        print(P .. ("target=%s player=%s enemyPlayer=%s type=%s inRaid=%s everywhere=%s counts=%s"):format(
+            tostring(UnitExists("target")), tostring(clean(UnitIsPlayer("target"))), tostring(enemyPlayer()),
+            tostring(ctype), tostring(inRaid()), tostring(opt("everywhere")), tostring(relevantTarget() and true or false)))
+        print(P .. ("tracking reminder=%s pvp=%s, %d tracking types:"):format(
+            tostring(opt("tracking")), tostring(opt("pvp")), C_Minimap.GetNumTrackingTypes()))
+        for i = 1, C_Minimap.GetNumTrackingTypes() do
+            local info = trackingInfo(i)
+            print(("  %d. %s (spell %s) %s"):format(i, tostring(info.name), tostring(info.spellID),
+                clean(info.active) and "|cff00ff00active|r" or ""))
+        end
     elseif msg == "auras" then -- diagnostic: what the addon sees on you
         print(P .. "your buffs:")
         for _, w in ipairs({ { "player", "HELPFUL", "your buffs", TRUESHOT_SET, "Trueshot" },
