@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Hunter Track Assist
-## Notes: Clickable reminders for Hunters: tracking, Trueshot Aura, Hunter's Mark. Each can be toggled. /hta or minimap button.
+## Notes: Clickable hunter reminders that work anywhere: tracking, Trueshot Aura, Hunter's Mark. /hta or minimap button.
 ## Author: You
-## Version: 1.3.1
+## Version: 1.4.0
 ## SavedVariables: HunterTrackAssistDB
 
 HunterTrackAssist.lua

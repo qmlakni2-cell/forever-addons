@@ -1,8 +1,10 @@
 -- Hunter Track Assist (WoW: Forever, interface 16001)
--- Clickable reminders, each toggled on/off in the options window (/hta or the minimap button):
--- 1) Targeting a boss whose creature type you aren't tracking -> icon that switches tracking.
--- 2) You know Trueshot Aura and it's not up -> icon that casts it.
--- 3) Your target has no Hunter's Mark -> icon that casts it on the target.
+-- Clickable reminders, each toggled on/off in the options window (/hta or the minimap button).
+-- Each one works anywhere, on any target, whenever its box is ticked:
+-- 1) Your hostile target's creature type isn't what you're tracking -> icon that switches tracking
+--    (enemy players always count as Humanoid).
+-- 2) Trueshot Aura isn't on you (from you or any hunter) -> icon that casts it.
+-- 3) Your hostile target has no Hunter's Mark (from anyone) -> icon that casts it on the target.
 
 if select(2, UnitClass("player")) ~= "HUNTER" then return end
 
@@ -16,14 +18,12 @@ local MARK_IDS = { 1130, 14323, 14324, 14325 }
 local ICON_SIZE = 48
 local P = "|cffabd473HTA|r: "
 
-local DEFAULTS = { tracking = true, pvp = true, trueshot = true, mark = true, everywhere = false, minimap = true }
+local DEFAULTS = { tracking = true, trueshot = true, mark = true, minimap = true }
 local OPTIONS = { -- order shown in the window and the hub
-    { "tracking",   "Tracking reminder (wrong tracking for your target)" },
-    { "pvp",        "Tracking reminder on enemy players (Humanoid, anywhere)" },
-    { "trueshot",   "Trueshot Aura reminder" },
-    { "mark",       "Hunter's Mark reminder" },
-    { "everywhere", "Active everywhere (any hostile mob, not just raid bosses)" },
-    { "minimap",    "Minimap button" },
+    { "tracking", "Tracking reminder (wrong tracking for your target)" },
+    { "trueshot", "Trueshot Aura reminder" },
+    { "mark",     "Hunter's Mark reminder" },
+    { "minimap",  "Minimap button" },
 }
 
 local db
@@ -34,24 +34,36 @@ local function opt(k)
     return v
 end
 
--- Secret values (Forever/Midnight addon restrictions) can't be compared; treat them as unknown.
+-- Secret values (Forever/Midnight addon restrictions) can't be compared; treat them as unknown (nil).
 local function clean(v)
     if issecretvalue and issecretvalue(v) then return nil end
     return v
 end
+-- Calls a game function, returning nil instead of erroring or returning a secret.
+local function try(fn, ...)
+    if not fn then return nil end
+    local ok, v = pcall(fn, ...)
+    if ok then return clean(v) end
+end
 
 local function spellName(id)
-    if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
-    return (GetSpellInfo(id))
+    return try(C_Spell and C_Spell.GetSpellName, id) or try(GetSpellInfo, id)
 end
-local function spellTexture(name)
-    if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(name) end
-    return GetSpellTexture(name)
+local function spellTexture(spell)
+    return try(C_Spell and C_Spell.GetSpellTexture, spell) or try(GetSpellTexture, spell)
 end
+
+-- Name of the first rank you know, or nil. Several checks, because clients differ.
 local function knownName(ids)
     for _, id in ipairs(ids) do
-        if IsPlayerSpell(id) then return spellName(id) end
+        if try(IsPlayerSpell, id) or try(IsSpellKnown, id)
+            or try(C_SpellBook and C_SpellBook.IsSpellKnown, id) then
+            return spellName(id) or spellName(ids[1])
+        end
     end
+    -- Last resort: looking a spell up by name only works for spells in your spellbook.
+    local name = spellName(ids[1])
+    if name and (try(C_Spell and C_Spell.GetSpellInfo, name) or try(GetSpellInfo, name)) then return name end
 end
 
 local function trackingInfo(i)
@@ -64,28 +76,26 @@ local function findTracking(spellID)
     local wanted = spellName(spellID)
     for i = 1, C_Minimap.GetNumTrackingTypes() do
         local info = trackingInfo(i)
-        if info.spellID == spellID or (wanted and info.name == wanted) then
+        if clean(info.spellID) == spellID or (wanted and clean(info.name) == wanted) then
             return i, info
         end
     end
 end
 
-local function inRaid()
-    local _, kind = IsInInstance()
-    return kind == "raid"
-end
-local function active() return opt("everywhere") or inRaid() end
-
-local function enemyPlayer()
-    return clean(UnitIsPlayer("target")) and clean(UnitCanAttack("player", "target")) and true or false
+-- Living target you can attack. If the game hides "can attack", fall back to "not a friend".
+local function hostileTarget()
+    if not UnitExists("target") or try(UnitIsDead, "target") then return false end
+    local can = try(UnitCanAttack, "player", "target")
+    if can ~= nil then return can and true or false end
+    return try(UnitIsFriend, "player", "target") ~= true
 end
 
--- Raid boss, or (everywhere mode) any attackable non-player target.
-local function relevantTarget()
-    if not active() or not UnitExists("target") or clean(UnitIsDead("target")) then return false end
-    local isBoss = clean(UnitLevel("target")) == -1 or clean(UnitClassification("target")) == "worldboss"
-    local anyMob = opt("everywhere") and not UnitIsPlayer("target") and clean(UnitCanAttack("player", "target"))
-    return isBoss or anyMob
+-- Tracking spell your target needs, or nil.
+local function wantedTracking()
+    if not hostileTarget() then return nil end
+    if try(UnitIsPlayer, "target") then return TRACK_FOR_TYPE.Humanoid end -- players are always humanoid
+    local ctype = try(UnitCreatureType, "target")
+    return ctype and TRACK_FOR_TYPE[ctype]
 end
 
 ---------------------------------------------------------------------------
@@ -157,24 +167,20 @@ markBtn.label:SetText("Mark")
 -- Logic
 ---------------------------------------------------------------------------
 local function updateTracking()
-    local want
-    if opt("tracking") then
-        if UnitExists("target") and not clean(UnitIsDead("target")) and opt("pvp") and enemyPlayer() then
-            want = TRACK_FOR_TYPE.Humanoid -- players are always humanoid
-        elseif relevantTarget() then
-            local ctype = clean(UnitCreatureType("target"))
-            want = ctype and TRACK_FOR_TYPE[ctype]
-        end
-        if testMode and not want then want = TRACK_FOR_TYPE.Giant end
-    end
-
+    local want = opt("tracking") and wantedTracking()
     local idx, info
     if want then idx, info = findTracking(want) end
-    if idx and (testMode or not clean(info.active)) then
+    if idx and not clean(info.active) then
         trackBtn.spellID = want
         trackBtn.icon:SetTexture(info.texture)
-        trackBtn.tip = "Wrong tracking for this target: click for " .. (info.name or "?")
-        trackBtn.label:SetText(info.name or "")
+        trackBtn.tip = "Wrong tracking for this target: click for " .. (clean(info.name) or "?")
+        trackBtn.label:SetText(clean(info.name) or "")
+        trackBtn:Show()
+    elseif testMode then
+        trackBtn.spellID = nil
+        trackBtn.icon:SetTexture(spellTexture(TRACK_FOR_TYPE.Humanoid) or 134400)
+        trackBtn.tip = "Tracking reminder (test)"
+        trackBtn.label:SetText("Tracking")
         trackBtn:Show()
     else
         trackBtn:Hide()
@@ -214,41 +220,37 @@ local function hasMark(name)
     return eachAura("target", "HARMFUL", function(n, sid) return (sid and MARK_SET[sid]) or (n and n == name) end)
 end
 
+-- Secure (spell-casting) icons can only be shown/hidden out of combat, so while a reminder is
+-- ticked its icon stays "shown" and visibility is done with alpha, which also works mid-fight.
+-- ponytail: an invisible icon is still clickable; a stray click just casts that spell.
+local function setSecure(btn, name, fallbackID, visible)
+    btn:SetAlpha(visible and 1 or 0)
+    if InCombatLockdown() then return end
+    btn:SetAttribute("spell", name)
+    btn.icon:SetTexture(spellTexture(name or fallbackID) or 134400)
+    btn:SetShown(name ~= nil or testMode)
+end
+
+local trueshotShow = true -- last answer; reused while the game hides your buffs
 local function updateTrueshot()
-    local name = opt("trueshot") and knownName(TRUESHOT_IDS)
+    local name = opt("trueshot") and knownName(TRUESHOT_IDS) or nil
     local show = false
     if name then
         local has, hidden = hasTrueshot(name)
-        if hidden then return end -- can't tell right now; keep what's showing
-        show = testMode or (active() and not has and not UnitIsDeadOrGhost("player"))
+        if not hidden then trueshotShow = not has end
+        show = trueshotShow and not try(UnitIsDeadOrGhost, "player")
     end
-    -- Secure button: Show/Hide only out of combat; in combat just fade it.
-    -- ponytail: if it wasn't shown before combat it can't appear mid-fight (game restriction).
-    tsBtn:SetAlpha(show and 1 or 0)
-    if InCombatLockdown() then return end
-    if name then
-        tsBtn:SetAttribute("spell", name)
-        tsBtn.icon:SetTexture(spellTexture(name))
-    end
-    tsBtn:SetShown(show)
+    setSecure(tsBtn, name, TRUESHOT_IDS[1], show or testMode)
 end
 
 local function updateMark()
-    local name = opt("mark") and knownName(MARK_IDS)
-    local want = false
-    if name and relevantTarget() then
+    local name = opt("mark") and knownName(MARK_IDS) or nil
+    local show = false
+    if name and hostileTarget() then
         local has, hidden = hasMark(name)
-        if hidden then return end -- can't tell right now; keep what's showing
-        want = not has
+        show = hidden or not has -- can't see the target's debuffs: remind anyway
     end
-    want = want or (name and testMode) or false
-    markBtn:SetAlpha(want and 1 or 0)
-    if InCombatLockdown() then return end
-    if name then
-        markBtn:SetAttribute("spell", name)
-        markBtn.icon:SetTexture(spellTexture(name))
-    end
-    markBtn:SetShown(name and (want or active()) or false)
+    setSecure(markBtn, name, MARK_IDS[1], show or testMode)
 end
 
 local minimapBtn
@@ -421,17 +423,18 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
     msg = (msg or ""):lower()
     if msg == "reset" then resetPositions()
     elseif msg == "test" then setTest(not testMode)
-    elseif msg == "all" then db.everywhere = not opt("everywhere"); updateAll()
-    elseif msg == "track" then -- diagnostic: why the tracking icon does/doesn't show
-        local ctype = UnitExists("target") and clean(UnitCreatureType("target"))
-        print(P .. ("target=%s player=%s enemyPlayer=%s type=%s inRaid=%s everywhere=%s counts=%s"):format(
-            tostring(UnitExists("target")), tostring(clean(UnitIsPlayer("target"))), tostring(enemyPlayer()),
-            tostring(ctype), tostring(inRaid()), tostring(opt("everywhere")), tostring(relevantTarget() and true or false)))
-        print(P .. ("tracking reminder=%s pvp=%s, %d tracking types:"):format(
-            tostring(opt("tracking")), tostring(opt("pvp")), C_Minimap.GetNumTrackingTypes()))
+    elseif msg == "track" then -- diagnostic: what the addon sees right now
+        local want = wantedTracking()
+        print(P .. ("target=%s hostile=%s player=%s type=%s -> wants %s"):format(
+            tostring(UnitExists("target")), tostring(hostileTarget()), tostring(try(UnitIsPlayer, "target")),
+            tostring(try(UnitCreatureType, "target")), tostring(want and spellName(want))))
+        print(P .. ("Hunter's Mark known as: %s | Trueshot known as: %s"):format(
+            tostring(knownName(MARK_IDS)), tostring(knownName(TRUESHOT_IDS))))
+        print(P .. ("reminders: tracking=%s trueshot=%s mark=%s | %d tracking types:"):format(
+            tostring(opt("tracking")), tostring(opt("trueshot")), tostring(opt("mark")), C_Minimap.GetNumTrackingTypes()))
         for i = 1, C_Minimap.GetNumTrackingTypes() do
             local info = trackingInfo(i)
-            print(("  %d. %s (spell %s) %s"):format(i, tostring(info.name), tostring(info.spellID),
+            print(("  %d. %s (spell %s) %s"):format(i, tostring(clean(info.name)), tostring(clean(info.spellID)),
                 clean(info.active) and "|cff00ff00active|r" or ""))
         end
     elseif msg == "auras" then -- diagnostic: what the addon sees on you
@@ -446,6 +449,6 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
         end
         print(P .. "Trueshot found: " .. tostring((hasTrueshot(knownName(TRUESHOT_IDS) or "Trueshot Aura")))
             .. " | Mark on target: " .. tostring((hasMark(knownName(MARK_IDS) or "Hunter's Mark")))
-            .. " | target counts: " .. tostring(relevantTarget() and true or false))
+            .. " | hostile target: " .. tostring(hostileTarget()))
     else toggleWindow() end
 end
