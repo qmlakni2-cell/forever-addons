@@ -53,18 +53,6 @@ local function knownName(ids)
     end
 end
 
--- Returns aura (or nil), plus true when the game hides the answer from addons.
-local function findAura(unit, name, filter)
-    local ok, a
-    if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
-        ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, filter)
-    else
-        ok, a = pcall(AuraUtil.FindAuraByName, name, unit, filter)
-    end
-    if not ok or (issecretvalue and issecretvalue(a)) then return nil, true end
-    return a
-end
-
 local function trackingInfo(i)
     local a, b, c, d, e, f = C_Minimap.GetTrackingInfo(i)
     if type(a) == "table" then return a end
@@ -186,15 +174,15 @@ local function updateTracking()
     end
 end
 
--- Walks every buff on a unit; calls fn(name, spellId, source) until it returns true.
+-- Walks every aura on a unit (filter "HELPFUL"/"HARMFUL"); calls fn(name, spellId, source) until it returns true.
 -- Returns hidden=true if the game hid the aura data (secret values).
-local function eachBuff(unit, fn)
+local function eachAura(unit, filter, fn)
     for i = 1, 40 do
         local ok, a = pcall(function()
             if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-                return C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL")
+                return C_UnitAuras.GetAuraDataByIndex(unit, i, filter)
             end
-            local n, _, _, _, _, _, src, _, _, sid = UnitAura(unit, i, "HELPFUL")
+            local n, _, _, _, _, _, src, _, _, sid = UnitAura(unit, i, filter)
             return n and { name = n, spellId = sid, sourceUnit = src }
         end)
         if not ok or (issecretvalue and issecretvalue(a)) then return false, true end
@@ -206,12 +194,17 @@ local function eachBuff(unit, fn)
     return false
 end
 
-local TRUESHOT_SET = {}
-for _, id in ipairs(TRUESHOT_IDS) do TRUESHOT_SET[id] = true end
+local function idSet(ids) local t = {} for _, id in ipairs(ids) do t[id] = true end return t end
+local TRUESHOT_SET, MARK_SET = idSet(TRUESHOT_IDS), idSet(MARK_IDS)
 
 -- Any hunter's Trueshot Aura on you counts: matched by spell ID (any rank) or by name.
 local function hasTrueshot(name)
-    return eachBuff("player", function(n, sid) return (sid and TRUESHOT_SET[sid]) or (n and n == name) end)
+    return eachAura("player", "HELPFUL", function(n, sid) return (sid and TRUESHOT_SET[sid]) or (n and n == name) end)
+end
+
+-- Any hunter's Hunter's Mark on your target counts.
+local function hasMark(name)
+    return eachAura("target", "HARMFUL", function(n, sid) return (sid and MARK_SET[sid]) or (n and n == name) end)
 end
 
 local function updateTrueshot()
@@ -237,9 +230,9 @@ local function updateMark()
     local name = opt("mark") and knownName(MARK_IDS)
     local want = false
     if name and relevantTarget() then
-        local aura, hidden = findAura("target", name, "HARMFUL")
+        local has, hidden = hasMark(name)
         if hidden then return end -- can't tell right now; keep what's showing
-        want = not aura
+        want = not has
     end
     want = want or (name and testMode) or false
     markBtn:SetAlpha(want and 1 or 0)
@@ -424,11 +417,17 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
     elseif msg == "all" then db.everywhere = not opt("everywhere"); updateAll()
     elseif msg == "auras" then -- diagnostic: what the addon sees on you
         print(P .. "your buffs:")
-        local _, hidden = eachBuff("player", function(n, sid, src)
-            print(("  %s (id %s, from %s)%s"):format(tostring(n), tostring(sid), tostring(src),
-                (sid and TRUESHOT_SET[sid]) and " <- Trueshot" or ""))
-        end)
-        if hidden then print(P .. "the game is hiding aura data right now.") end
-        print(P .. "Trueshot found: " .. tostring((hasTrueshot(knownName(TRUESHOT_IDS) or "Trueshot Aura"))))
+        for _, w in ipairs({ { "player", "HELPFUL", "your buffs", TRUESHOT_SET, "Trueshot" },
+                             { "target", "HARMFUL", "target debuffs", MARK_SET, "Hunter's Mark" } }) do
+            print(P .. w[3] .. ":")
+            local _, hidden = eachAura(w[1], w[2], function(n, sid, src)
+                print(("  %s (id %s, from %s)%s"):format(tostring(n), tostring(sid), tostring(src),
+                    (sid and w[4][sid]) and (" <- " .. w[5]) or ""))
+            end)
+            if hidden then print(P .. "the game is hiding " .. w[3] .. " right now.") end
+        end
+        print(P .. "Trueshot found: " .. tostring((hasTrueshot(knownName(TRUESHOT_IDS) or "Trueshot Aura")))
+            .. " | Mark on target: " .. tostring((hasMark(knownName(MARK_IDS) or "Hunter's Mark")))
+            .. " | target counts: " .. tostring(relevantTarget() and true or false))
     else toggleWindow() end
 end
