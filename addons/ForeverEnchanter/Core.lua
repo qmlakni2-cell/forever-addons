@@ -216,6 +216,8 @@ end
 
 -- Events ----------------------------------------------------------------------
 
+local AddProfessionButton -- defined below; the event handler needs it before then
+
 local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("TRADE_SKILL_SHOW")
@@ -399,7 +401,7 @@ local function SelectedRecipe()
   return ok and info and info.recipeID and info
 end
 
-local function AddProfessionButton()
+function AddProfessionButton()
   if ns.profButton or not ProfessionsFrame then return end
   local b = CreateFrame("Button", nil, ProfessionsFrame, "UIPanelButtonTemplate")
   b:SetSize(110, 22)
