@@ -390,17 +390,40 @@ local function updateTrueshot()
     setSecure(tsBtn, name, TRUESHOT_IDS[1], show or testMode)
 end
 
+-- In combat the game hides the target's debuffs. So we remember, per mob, until when it's
+-- marked: from every clear reading, and from every Mark you cast/click (lasts 2 minutes).
+-- ponytail: a Mark another hunter puts on while debuffs are hidden isn't seen; you'd get the icon.
+local MARK_DURATION = 120
+local markedUntil = {}   -- mob key -> time the Mark runs out (0 = known unmarked)
+local targetCount = 0
+local currentKey = "?"   -- key for the current target ("?" when the game hides who it is)
+local function targetKey() -- the mob's unique GUID (not its name: packs share names)
+    local guid = try(UnitGUID, "target")
+    return (type(guid) == "string" and guid) or currentKey
+end
+local function noteMarked()
+    markedUntil[targetKey()] = GetTime() + MARK_DURATION
+end
+
 local function updateMark()
     local name = opt("mark") and knownName(MARK_IDS) or nil
     local show = false
     if name and hostileTarget() then
         local has, hidden = hasMark()
-        -- only when the target clearly has no Mark; if some of its debuffs are hidden
-        -- from addons, a Mark could be among them, so stay quiet
-        show = not has and not hidden
+        local key = targetKey()
+        if has then
+            if (markedUntil[key] or 0) <= GetTime() then markedUntil[key] = GetTime() + MARK_DURATION end
+        elseif not hidden then
+            markedUntil[key] = 0 -- clearly no Mark
+        else
+            has = (markedUntil[key] or 0) > GetTime() -- can't see: go by what we remember
+        end
+        show = not has
     end
     setSecure(markBtn, name, MARK_IDS[1], show or testMode)
 end
+-- clicking the icon casts Mark on the target
+markBtn:HookScript("PostClick", function() if opt("mark") then noteMarked(); updateMark() end end)
 
 -- Rapid Recuperation: seconds left on the buff. Read from your buffs when the game allows it;
 -- when it hides them (combat on this client), use our own 15s timer from your last Serpent Sting.
@@ -446,6 +469,7 @@ end
 
 local function onSpellCast(spellID)
     spellID = clean(spellID)
+    if spellID and MARK_SET[spellID] then noteMarked(); return updateMark() end
     if spellID and SERPENT_SET[spellID] then
         rapidUntil = GetTime() + RAPID_DURATION
         updateRapid()
@@ -618,6 +642,7 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
     end
     if not db then return end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then return safe(onSpellCast, arg3) end
+    if event == "PLAYER_TARGET_CHANGED" then targetCount = targetCount + 1; currentKey = "t" .. targetCount end -- new target, even if unnamed
     if event == "UNIT_AURA" then
         if arg1 == "player" then safe(updateTrueshot) else safe(updateMark) end
         return
@@ -634,6 +659,7 @@ f:SetScript("OnUpdate", function(_, elapsed)
     tick = 0
     if opt("tracking") or testMode then safe(updateTracking) end
     if opt("rapid") then safe(updateRapid) end
+    if opt("mark") then safe(updateMark) end
 end)
 
 -- For ForeverHub's page.
