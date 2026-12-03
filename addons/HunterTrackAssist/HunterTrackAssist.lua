@@ -208,6 +208,7 @@ local function makeIcon(name, template, col)
     return b
 end
 
+local updateTracking -- defined further down
 local activeTrack -- tracking spell last seen active (or clicked), for when the game hides "active"
 
 -- Tracking icon: plain button, so it can show/hide during combat.
@@ -216,7 +217,10 @@ trackBtn:RegisterForClicks("LeftButtonUp")
 trackBtn:SetScript("OnClick", function(self)
     if not self.spellID then return end
     local idx = findTracking(self.spellID)
-    if idx then C_Minimap.SetTracking(idx, true); activeTrack = self.spellID end
+    if idx then C_Minimap.SetTracking(idx, true)
+    else pcall(CastSpellByID or function() end, self.spellID) end -- no list entry: cast it
+    activeTrack = self.spellID
+    updateTracking()
 end)
 
 -- Trueshot icon: secure button so a click casts the spell. Only shown/hidden out of combat.
@@ -247,20 +251,27 @@ rapidBtn.label:SetText("Rapid Rec.")
 ---------------------------------------------------------------------------
 -- Logic
 ---------------------------------------------------------------------------
-local function updateTracking()
-    local want = opt("tracking") and wantedTracking()
-    local idx, info
-    if want then idx, info = findTracking(want) end
+-- Is tracking spell `want` on? Tracking shows as a buff on you, so check that first;
+-- the minimap list is only a backup.
+local auraPresent
+local function trackingActive(want)
+    local name = spellName(want)
+    local has, hidden = auraPresent("player", "HELPFUL", { want }, { [want] = true }, name)
+    if has then activeTrack = want; return true end
+    local idx, info = findTracking(want)
     local active = idx and clean(info.active)
-    if idx then
-        if active == nil then active = (activeTrack == want) -- hidden: go by what we last knew
-        elseif active then activeTrack = want end
-    end
-    if idx and not active then
-        local label = clean(info.name) or spellName(want) or ""
+    if active then activeTrack = want; return true end
+    if active == false and not hidden then return false end
+    if hidden or (idx and active == nil) then return activeTrack == want end -- can't see: last known
+    return false
+end
+
+local function updateTrackingImpl()
+    local want = opt("tracking") and wantedTracking()
+    if want and not trackingActive(want) then
+        local label = spellName(want) or "Tracking"
         trackBtn.spellID = want
-        -- spell icon, not the minimap image (that one has padding and looks smaller)
-        trackBtn.icon:SetTexture(spellTexture(want) or clean(info.texture))
+        trackBtn.icon:SetTexture(spellTexture(want) or 134400)
         trackBtn.tip = "Wrong tracking for this target: click for " .. label
         trackBtn.label:SetText(label)
         trackBtn:Show()
@@ -274,6 +285,7 @@ local function updateTracking()
         trackBtn:Hide()
     end
 end
+updateTracking = updateTrackingImpl
 
 -- Walks every aura on a unit (filter "HELPFUL"/"HARMFUL"); calls fn(name, spellId, source) until it returns true.
 -- Returns hidden=true if nothing matched and some aura's data was hidden (secret values).
@@ -309,7 +321,7 @@ local function present(fn, ...)
 end
 
 -- true / false, plus hidden=true when no check could see and something was hidden.
-local function auraPresent(unit, filter, ids, idset, name)
+function auraPresent(unit, filter, ids, idset, name) -- (local, declared above)
     -- 1) "Is spell ID X on this unit?" - every way the game might offer it (clients differ)
     for _, id in ipairs(ids) do
         if unit == "player" then
@@ -647,6 +659,12 @@ SlashCmdList.HUNTERTRACKASSIST = function(msg)
                 .. " / remembered " .. tostring(creatureType()) .. " / id " .. tostring(mobKeys("target"))
                 .. " name " .. tostring(select(2, mobKeys("target"))),
             tostring(want and spellName(want))))
+        if want then
+            local has, hidden = auraPresent("player", "HELPFUL", { want }, { [want] = true }, spellName(want))
+            print(P .. ("tracking buff on you: %s%s -> active: %s -> icon %s"):format(tostring(has),
+                hidden and " (some buffs hidden)" or "", tostring(trackingActive(want)),
+                trackBtn:IsShown() and "SHOWN" or "hidden"))
+        end
         print(P .. ("Hunter's Mark known as: %s | Trueshot known as: %s"):format(
             tostring(knownName(MARK_IDS)), tostring(knownName(TRUESHOT_IDS))))
         print(P .. ("Rapid Recuperation talent: %s | buff %d seen: %s | Serpent Sting: %s | seconds left: %.1f"):format(
