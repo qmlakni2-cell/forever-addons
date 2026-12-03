@@ -54,6 +54,9 @@ ForeverHubRegistry = {
     end)() },
 
   { name = "LFGFilter", open = slash("LFGFILTER"), options = {
+    { "check", "Show player zone on listings",
+      function() return LFGFilterDB and LFGFilterDB.opts and LFGFilterDB.opts.zones end,
+      function() SlashCmdList.LFGFILTER("zones") end },
     { "button", "Toggle debug", slash("LFGFILTER", "debug") },
   } },
 

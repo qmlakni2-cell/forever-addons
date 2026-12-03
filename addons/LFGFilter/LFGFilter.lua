@@ -1,6 +1,7 @@
 -- LFG Filter: adds Role and Class filters to the Group Finder's Browse tab.
 -- Pick a dungeon and search as normal; rows that don't match the ticked
 -- roles/classes are removed from Blizzard's own result list.
+-- Optional: show each listing's zone (the leader's location) on its row.
 
 local ADDON = ...
 local P = "|cffffd200LFG Filter|r "
@@ -12,7 +13,7 @@ local MAX_LEVEL = 60
 local WHISPER_TEXT = "Hi! Invited you for %s."
 
 local db = { roles = {}, classes = {}, opts = {} }
-local installed, panel
+local installed, panel, zoneCheck
 
 ---------------------------------------------------------------- filtering
 
@@ -134,6 +135,50 @@ local function Reapply()
     FilterBrowseList() -- in case UpdateResultList doesn't rebuild the list itself
 end
 
+---------------------------------------------------------------- player zones on result rows
+
+-- WoW Forever sends the leader's zone with each listing (areaName) but the
+-- row never shows it. For a solo listing that's the player's own zone.
+local zoneText = setmetatable({}, { __mode = "k" })
+
+local function ListingZone(id)
+    if not (id and C_LFGList.GetSearchResultLeaderInfo) then return nil end
+    local leader = plain(C_LFGList.GetSearchResultLeaderInfo(id))
+    if type(leader) ~= "table" then return nil end
+    local z = plain(leader.areaName)
+    return type(z) == "string" and z ~= "" and z or nil
+end
+
+local function UpdateRowZone(row)
+    local fs = zoneText[row]
+    local zone = db.opts.zones and ListingZone(plain(row.resultID))
+    if not zone then
+        if fs then fs:Hide() end
+        return
+    end
+    if not fs then
+        fs = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmallLeft")
+        fs:SetWordWrap(false)
+        zoneText[row] = fs
+    end
+    -- on the playstyle line if the row has one, else after the name
+    local after = row.PlaystyleLabel or row.Level or row.Name
+    fs:ClearAllPoints()
+    if after then fs:SetPoint("LEFT", after, "RIGHT", 8, 0) else fs:SetPoint("BOTTOMRIGHT", -8, 4) end
+    fs:SetText("|cff9fd0ff" .. zone .. "|r")
+    fs:Show()
+end
+
+local function SafeRowZone(row)
+    local ok, err = pcall(UpdateRowZone, row)
+    if not ok and debug then print(P .. "zone error: " .. tostring(err)) end
+end
+
+local function PaintZones()
+    local sb = LFGBrowseFrameScrollBox
+    if sb and sb.ForEachFrame then sb:ForEachFrame(function(row) if row.resultID then SafeRowZone(row) end end) end
+end
+
 ---------------------------------------------------------------- filter panel (docked to the Browse tab)
 
 local function BuildPanel()
@@ -175,6 +220,7 @@ local function BuildPanel()
             db[set][key] = self:GetChecked() or nil
             UpdateTitle()
             Reapply()
+            PaintZones()
         end)
         checks[#checks + 1] = cb
         y = y - 20
@@ -193,6 +239,8 @@ local function BuildPanel()
     Header("Options")
     Check("Level " .. MAX_LEVEL .. " only", "opts", "max60")
     Check("Whisper dungeon on invite", "opts", "whisper")
+    Check("Show player zone", "opts", "zones")
+    zoneCheck = checks[#checks]
 
     local clear = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
     clear:SetSize(100, 20)
@@ -231,6 +279,7 @@ local function Install()
     hooksecurefunc(LFGBrowseFrame, "UpdateResultList", FilterBrowseList)
     if LFGBrowseFrame.UpdateResults then hooksecurefunc(LFGBrowseFrame, "UpdateResults", FilterBrowseList) end
     hooksecurefunc(LFGBrowseFrameScrollBox, "SetDataProvider", FilterBrowseList)
+    if LFGBrowseSearchEntry_Update then hooksecurefunc("LFGBrowseSearchEntry_Update", SafeRowZone) end
     BuildPanel()
     print(P .. "attached to the Group Finder Browse tab.")
     Reapply()
@@ -296,6 +345,11 @@ SlashCmdList.LFGFILTER = function(msg)
         debug = not debug
         print(P .. "debug " .. (debug and "on - tick a filter and watch chat" or "off"))
         if debug then Diagnose(); Reapply() end
+    elseif msg == "zones" then
+        db.opts.zones = not db.opts.zones or nil
+        if zoneCheck then zoneCheck:SetChecked(db.opts.zones) end
+        PaintZones()
+        print(P .. "player zones " .. (db.opts.zones and "on" or "off"))
     elseif installed then
         panel:SetShown(not panel:IsShown())
     else
