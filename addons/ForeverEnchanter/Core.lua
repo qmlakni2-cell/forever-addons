@@ -62,6 +62,7 @@ local function CaptureLink()
   if (T.IsTradeSkillLinked and T.IsTradeSkillLinked()) or (T.IsTradeSkillGuild and T.IsTradeSkillGuild()) then return end
   local ok, link = pcall(T.GetTradeSkillListLink)
   if not ok then link = nil end
+  if link and link:lower():find("enchant", 1, true) then ns.linkFresh = true end
   if link and link:lower():find("enchant", 1, true) and link ~= db.profLink then
     db.profLink = link
     say("Grabbed your Enchanting link for the ad:", link)
@@ -97,8 +98,23 @@ local function PostTo(name, ad)
   end
 end
 
+-- A saved link from an earlier session can do nothing when clicked until you've
+-- opened Enchanting this session, so open it (and close it again) once before
+-- the first post. Runs inside the Post click, which OpenTradeSkill needs.
+-- ponytail: theory from "nothing happens on click"; drop it if links still die.
+local ENCHANTING = 333
+local function FreshenLink()
+  local T = C_TradeSkillUI
+  if ns.linkFresh or not db.profLink or not (T and T.OpenTradeSkill) then return end
+  local wasOpen = ProfessionsFrame and ProfessionsFrame:IsShown()
+  if not pcall(T.OpenTradeSkill, ENCHANTING) then return end
+  CaptureLink()
+  if not wasOpen and T.CloseTradeSkill then pcall(T.CloseTradeSkill) end
+end
+
 -- Posts in every channel on your list with one click (Blizzard requires a real click/keypress).
 function ns.PostAd()
+  FreshenLink()
   local ad, posted, missing = BuildAd(), {}, {}
   for _, name in ipairs(db.channels) do
     table.insert(PostTo(name, ad) and posted or missing, name)
@@ -108,6 +124,7 @@ function ns.PostAd()
 end
 
 function ns.PostOne(name)
+  FreshenLink()
   say(PostTo(name, (BuildAd())) and ("Posted in " .. name) or ("You're not in " .. name))
 end
 
