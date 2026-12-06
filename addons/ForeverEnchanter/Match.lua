@@ -30,6 +30,25 @@ local function count(s, pattern)
   return n
 end
 
+-- Cities by the words people use for them. "if" (Ironforge) is left out: too common a word.
+local CITIES = {
+  { "Undercity", { "uc", "undercity" } },
+  { "Thunder Bluff", { "tb", "thunder bluff", "thunderbluff" } },
+  { "Orgrimmar", { "org", "orgri", "orgrimmar", "og" } },
+  { "Stormwind City", { "sw", "stormwind" } },
+  { "Ironforge", { "ironforge" } },
+  { "Darnassus", { "darn", "darna", "darnassus" } },
+}
+
+-- The city a message names when it isn't the zone you're in ("LF enchanter in UC"), or nil.
+function ns.OtherCity(msg, zone)
+  local w = words(msg:gsub("|h.-|h", " "))
+  zone = (zone or ""):lower()
+  for _, c in ipairs(CITIES) do
+    if hasAny(w, c[2]) and not zone:find(c[1]:lower():gsub(" city$", ""), 1, true) then return c[1] end
+  end
+end
+
 -- Returns the recipe name the message asks for, or nil.
 function ns.Match(msg, recipes)
   local lower = msg:lower()

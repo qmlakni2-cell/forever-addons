@@ -224,6 +224,11 @@ local function OnChat(msg, sender)
   local now = GetTime()
   if seen[sender] and now - seen[sender] < 120 then return end
   seen[sender] = now
+  local city = ns.OtherCity(msg, GetRealZoneText and GetRealZoneText() or GetZoneText())
+  if city then
+    say("|cff808080skipped|r |Hplayer:" .. sender .. "|h[" .. short .. "]|h |cff808080- wants it in " .. city .. ":|r " .. msg)
+    return
+  end
   PlaySound(SOUNDKIT.TELL_MESSAGE)
   say("|Hplayer:" .. sender .. "|h[" .. short .. "]|h wants " .. recipe .. ": " .. msg)
   -- ponytail: one popup at a time, newest request replaces the old one; queue if that bites.
