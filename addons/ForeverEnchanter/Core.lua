@@ -178,6 +178,11 @@ end)
 
 -- Detecting requests ----------------------------------------------------------
 
+-- The whisper, with {enchant} filled in ("your enchant" when no enchant was named).
+local function Whisper(recipe)
+  return (db.whisper:gsub("{enchant}", function() return recipe == ns.ANY and "your enchant" or recipe end))
+end
+
 StaticPopupDialogs["FOREVER_ENCHANTER_REQ"] = {
   text = "|cffffd200%s|r is looking for |cff00ff00%s|r",
   button1 = "Invite",
@@ -188,11 +193,11 @@ StaticPopupDialogs["FOREVER_ENCHANTER_REQ"] = {
   whileDead = true,
   OnAccept = function(_, d)
     Invite(d.sender)
-    Send(db.whisper:gsub("{enchant}", function() return d.recipe end), "WHISPER", nil, d.sender)
+    Send(Whisper(d.recipe), "WHISPER", nil, d.sender)
   end,
   OnCancel = function(_, d, reason)
     if reason == "clicked" then
-      Send(db.whisper:gsub("{enchant}", function() return d.recipe end), "WHISPER", nil, d.sender)
+      Send(Whisper(d.recipe), "WHISPER", nil, d.sender)
     end
   end,
 }
@@ -224,7 +229,7 @@ local function OnChat(msg, sender)
   -- ponytail: one popup at a time, newest request replaces the old one; queue if that bites.
   if db.autoInvite then
     Invite(sender)
-    Send(db.whisper:gsub("{enchant}", function() return recipe end), "WHISPER", nil, sender)
+    Send(Whisper(recipe), "WHISPER", nil, sender)
     say("Auto-invited", short, "for", recipe)
     return
   end
@@ -269,7 +274,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
   end
   btn:SetShown(not db.hideButton)
   if not db.scan or #db.scan == 0 then
-    say("Open Enchanting and click Scan (/fe) so I know which enchants you have - no invites until then.")
+    say("Open Enchanting and click Scan (/fe) so I know which enchants you have - until then I only catch plain \"LF enchanter\".")
   end
 end)
 
