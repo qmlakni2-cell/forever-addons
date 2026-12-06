@@ -12,7 +12,7 @@ local AD = {
 
 -- Asking for an enchanter without naming one of your enchants.
 ns.ANY = "an enchanter"
-local ENCHANTER = { "enchanter", "enchanters", "enchanting", "lfe" }
+local ENCHANTER = { "enchanter", "enchanters", "enchanting", "enchant", "enchants", "ench", "lfe" }
 
 local function words(s)
   return " " .. s:lower():gsub("[^%w]+", " ") .. " "
@@ -57,7 +57,7 @@ function ns.Match(msg, recipes)
   end
   -- Naming 3+ different enchants is a menu, not a request.
   if hits >= 3 then return end
-  -- "LF enchanter" / "LFE", alone or with an enchant that isn't on your list
+  -- "LF enchanter" / "LF enchant" / "LFE", alone or with an enchant that isn't on your list
   if not found and asking and hasAny(w, ENCHANTER) then return ns.ANY end
   return found
 end
