@@ -17,14 +17,51 @@ local function plain(v)
     return v
 end
 
--- (present, spellName-or-nil). A hidden aura still counts as present.
+-- Backup when the game's CC flag doesn't answer: CC known by name (readable
+-- out of combat).
+local NAMES = {}
+for _, n in ipairs({ "Polymorph", "Sap", "Gouge", "Blind", "Hibernate", "Freezing Trap Effect", "Freezing Trap",
+    "Scatter Shot", "Wyvern Sting", "Shackle Undead", "Seduction", "Banish", "Fear", "Psychic Scream",
+    "Howl of Terror", "Intimidating Shout", "Death Coil", "Scare Beast", "Turn Undead", "Hammer of Justice",
+    "Cheap Shot", "Kidney Shot", "Bash", "Charge Stun", "Intercept Stun", "Concussion Blow", "War Stomp",
+    "Pounce", "Repentance", "Mind Control", "Sleep" }) do NAMES[n] = true end
+
+-- The target's debuffs: { name-or-nil, auraInstanceID-or-nil, raw } each.
+local function debuffs()
+    local list = {}
+    for i = 1, 40 do
+        local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "target", i, "HARMFUL")
+        if not ok or a == nil then break end
+        local name, id
+        if not (issecretvalue and issecretvalue(a)) then name, id = plain(a.name), plain(a.auraInstanceID) end
+        list[#list + 1] = { name = type(name) == "string" and name or nil, id = id }
+    end
+    return list
+end
+
+-- false / true / nil (unknown): does this debuff pass the game's CC filter?
+local function isCC(id)
+    if not (id and C_UnitAuras.IsAuraFilteredOutByInstanceID) then return nil end
+    local ok, out = pcall(C_UnitAuras.IsAuraFilteredOutByInstanceID, "target", id, FILTER)
+    if not ok or plain(out) == nil then return nil end
+    return not out
+end
+
+-- (present, spellName-or-nil). Three ways, as oUF/ElvUI do it first:
+-- 1. ask the game per debuff whether it passes HARMFUL|CROWD_CONTROL
+-- 2. the CC-filtered debuff list (a hidden entry still counts)
+-- 3. a known CC name, when names are readable
 local function targetCC()
+    for _, d in ipairs(debuffs()) do
+        if isCC(d.id) or (d.name and NAMES[d.name]) then return true, d.name end
+    end
     local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "target", 1, FILTER)
-    if not ok then return false end
-    if issecretvalue and issecretvalue(a) then return true end
-    if a == nil then return false end
-    local name = plain(a.name)
-    return true, type(name) == "string" and name or nil
+    if ok and issecretvalue and issecretvalue(a) then return true end
+    if ok and a ~= nil then
+        local name = plain(a.name)
+        return true, type(name) == "string" and name or nil
+    end
+    return false
 end
 
 local function hostileTarget()
@@ -81,7 +118,17 @@ SlashCmdList.CCANNOUNCE = function(msg)
     elseif msg == "test" then
         local cc, name = targetCC()
         print(P .. "target hostile: " .. tostring(hostileTarget()) .. ", CC: " .. tostring(cc)
-            .. ", spell: " .. tostring(name or (cc and "hidden by the game" or "-")))
+            .. ", spell: " .. tostring(name or (cc and "hidden by the game" or "-"))
+            .. ", in combat: " .. tostring(InCombatLockdown and InCombatLockdown()) .. ", group: " .. tostring(groupChannel()))
+        local list = debuffs()
+        print(P .. #list .. " debuff(s) on target:")
+        for i, d in ipairs(list) do
+            print(P .. "  " .. i .. ". " .. tostring(d.name or "<hidden>") .. "  id=" .. tostring(d.id)
+                .. "  game says CC=" .. tostring(isCC(d.id)))
+        end
+        local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "target", 1, FILTER)
+        print(P .. "CC-filtered list: " .. (not ok and ("error " .. tostring(a))
+            or (issecretvalue and issecretvalue(a)) and "hidden entry" or a and tostring(plain(a.name)) or "empty"))
     else
         db.enabled = not db.enabled
         print(P .. (db.enabled and "on" or "off") .. ". /cca group = group chat on/off, /cca test = check your target")
