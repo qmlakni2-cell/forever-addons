@@ -13,6 +13,16 @@ ForeverHubRegistry = {
       function() SlashCmdList.ALTBANK("minimap") end },
   } },
 
+  { name = "CCAnnounce", options = {
+    { "check", "Announce when your target is CC'd",
+      function() return CCAnnounce and CCAnnounce.Get("enabled") end,
+      function(v) if CCAnnounce then CCAnnounce.Set("enabled", v) end end },
+    { "check", "Say it in group chat (off = only you see it)",
+      function() return CCAnnounce and CCAnnounce.Get("group") end,
+      function(v) if CCAnnounce then CCAnnounce.Set("group", v) end end },
+    { "button", "Check my target", slash("CCANNOUNCE", "test") },
+  } },
+
   { name = "ForeverBiS", open = function() if ForeverBiS then ForeverBiS.Toggle() end end,
     openLabel = "Open Forever BiS", options = {} },
 

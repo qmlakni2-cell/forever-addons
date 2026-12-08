@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: CC Announce
+## Notes: Says in group chat when your target is crowd-controlled (Sap, Polymorph, Fear...) by anyone. /cca
+## Version: 1.0
+## SavedVariables: CCAnnounceDB
+CCAnnounce.lua
