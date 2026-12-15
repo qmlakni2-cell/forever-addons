@@ -219,6 +219,8 @@ local function OnChat(msg, sender)
   if issecretvalue and (issecretvalue(msg) or issecretvalue(sender)) then return end
   local short = Ambiguate(sender, "short")
   if short == UnitName("player") then return end
+  -- Blocked: no popup, whisper, invite or chat line for anything mentioning Fiery.
+  if db.blockFiery and msg:lower():find("fiery", 1, true) then return end
   local recipe = ns.Match(msg, KnownRecipes())
   if not recipe then return end
   local now = GetTime()
@@ -517,24 +519,32 @@ local function BuildUI()
   al:SetText("Auto-invite")
   ui.auto = auto
 
+  local fiery = CreateFrame("CheckButton", nil, ui, "UICheckButtonTemplate")
+  fiery:SetPoint("TOPLEFT", 10, -158)
+  fiery:SetScript("OnClick", function(self) db.blockFiery = self:GetChecked() end)
+  local fl = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  fl:SetPoint("LEFT", fiery, "RIGHT", 2, 0)
+  fl:SetText("Block Fiery (ignore all Fiery requests)")
+  ui.fiery = fiery
+
   ui.len = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   ui.len:SetPoint("TOPRIGHT", -16, -142)
 
   local sl = ui:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  sl:SetPoint("TOPLEFT", 14, -170)
+  sl:SetPoint("TOPLEFT", 14, -194)
   sl:SetText("Search")
   ui.search = CreateFrame("EditBox", nil, ui, "SearchBoxTemplate")
   ui.search:SetSize(330, 20)
-  ui.search:SetPoint("TOPLEFT", 84, -165)
+  ui.search:SetPoint("TOPLEFT", 84, -189)
   ui.search:SetAutoFocus(false)
   ui.search:HookScript("OnTextChanged", function() Refresh() end)
 
   local hdr = ui:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  hdr:SetPoint("TOPLEFT", 14, -194)
+  hdr:SetPoint("TOPLEFT", 14, -218)
   hdr:SetText("Tick to advertise | short name in ad | mats cost | link to group")
 
   local sf = CreateFrame("ScrollFrame", nil, ui, "UIPanelScrollFrameTemplate")
-  sf:SetPoint("TOPLEFT", 10, -212)
+  sf:SetPoint("TOPLEFT", 10, -236)
   sf:SetPoint("BOTTOMRIGHT", -32, 12)
   ui.content = CreateFrame("Frame", nil, sf)
   ui.content:SetSize(380, 1)
@@ -600,6 +610,7 @@ function Refresh()
   if not ui.channels:HasFocus() then ui.channels:SetText(table.concat(db.channels, ", ")) end
   ui.det:SetChecked(db.enabled)
   ui.auto:SetChecked(db.autoInvite)
+  ui.fiery:SetChecked(db.blockFiery)
   local _, len = BuildAd()
   ui.len:SetText(("Link: %s  Ad: %s%d|r/255"):format(db.profLink and "|cff40ff40yes|r" or "|cffff4040open Enchanting|r",
     len > 255 and "|cffff4040" or "|cff40ff40", len))
@@ -662,6 +673,7 @@ local HELP = [[commands (/fe or /fench):
   /fe list - show settings
   /fe on | off - toggle request detection
   /fe auto - toggle auto-invite (no popup, invite + whisper instantly)
+  /fe fiery - toggle Block Fiery (ignore every request mentioning Fiery)
   /fe button - show/hide the ad button
   /fe test <message> - check if a message would trigger]]
 
@@ -706,6 +718,9 @@ SlashCmdList.FOREVERENCHANTER = function(input)
   elseif cmd == "auto" then
     db.autoInvite = not db.autoInvite
     say("Auto-invite", db.autoInvite and "ON" or "OFF")
+  elseif cmd == "fiery" then
+    db.blockFiery = not db.blockFiery
+    say("Block Fiery", db.blockFiery and "ON - Fiery requests are ignored" or "OFF")
   elseif cmd == "on" or cmd == "off" then
     db.enabled = cmd == "on"
     say("Detection", cmd:upper())
