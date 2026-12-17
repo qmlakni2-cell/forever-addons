@@ -63,6 +63,13 @@ ForeverHubRegistry = {
     { "button", "Toggle debug", slash("LFGFILTER", "debug") },
   } },
 
+  { name = "YouLose", options = {
+    { "check", "Slot machine + \"You lose!\" when you use a consumable",
+      function() return YouLose and YouLose.Get() end,
+      function(v) if YouLose then YouLose.Set(v) end end },
+    { "button", "Play it", function() if YouLose then YouLose.Test() end end },
+  } },
+
   { name = "WaterBeg", options = {
     { "check", "Beg mages for water",
       function() return WaterBegDB and WaterBegDB.enabled end,

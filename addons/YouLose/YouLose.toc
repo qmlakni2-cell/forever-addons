@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: You Lose
+## Notes: Plays a slot machine and says "You lose!" every time you use a potion, elixir, flask, food or drink. /youlose
+## Version: 1.0
+## SavedVariables: YouLoseDB
+YouLose.lua
